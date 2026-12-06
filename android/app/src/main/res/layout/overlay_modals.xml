@@ -177,6 +177,101 @@
                     android:layout_marginVertical="14dp"
                     android:background="@color/border_card" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/fz_univers_bold"
+                    android:text="TỐC ĐỘ GAME (FAST FORWARD)"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="12dp"
+                    android:background="@drawable/bg_speed_panel"
+                    android:orientation="vertical"
+                    android:paddingStart="14dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="8dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:fontFamily="@font/fz_univers_bold"
+                            android:paddingEnd="8dp"
+                            android:text="Tốc độ Fast Forward"
+                            android:textColor="@color/text_white"
+                            android:textSize="12.5sp" />
+
+                        <Button
+                            android:id="@+id/btnSetFfSpeed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_pill_dark"
+                            android:drawableEnd="@drawable/ic_dropdown_chevron"
+                            android:drawablePadding="6dp"
+                            android:fontFamily="@font/fz_univers_bold"
+                            android:minWidth="128dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="12dp"
+                            android:stateListAnimator="@null"
+                            android:text="3x (180 FPS)"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_white"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="6dp"
+                        android:layout_marginBottom="6dp"
+                        android:background="@color/border_card" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:fontFamily="@font/fz_univers_bold"
+                            android:paddingEnd="8dp"
+                            android:text="Tự động bật Fast Forward"
+                            android:textColor="@color/text_white"
+                            android:textSize="12.5sp" />
+
+                        <Button
+                            android:id="@+id/btnSetAutoFf"
+                            android:layout_width="86dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/bg_pill_muted"
+                            android:fontFamily="@font/fz_univers_bold"
+                            android:stateListAnimator="@null"
+                            android:text="TẮT"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_slate"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
                 <Button
                     android:id="@+id/btnSetOpenFolder"
                     android:layout_width="match_parent"

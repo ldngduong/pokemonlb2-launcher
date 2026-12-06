@@ -51,7 +51,7 @@ float fps = 0;
 int targetFps;
 float fastForwardSpeedMultiplier;
 bool limitFps = true;
-bool isFastForwardEnabled = false;
+std::atomic_bool isFastForwardEnabled{false};
 
 jobject globalCameraManager;
 MelonDSAndroidCameraHandler* androidCameraHandler;
@@ -61,6 +61,16 @@ static const int64_t FRAME_DURATION_1000FPS_NS = 1000000; // 1ms. Used as frame 
 ThreadSafePerformanceHintSession* performanceHintSession = nullptr;
 std::atomic_bool disablePerformanceHintSession{false};
 std::atomic_bool smoothFramePacing{false};
+
+static int64_t getEffectiveTargetFrameDurationNs() {
+    if (isFastForwardEnabled.load()) {
+        if (fastForwardSpeedMultiplier > 0) {
+            return static_cast<int64_t>(FRAME_DURATION_60FPS_NS / fastForwardSpeedMultiplier);
+        }
+        return FRAME_DURATION_1000FPS_NS;
+    }
+    return FRAME_DURATION_60FPS_NS;
+}
 
 extern "C"
 {
@@ -250,7 +260,7 @@ Java_me_magnum_melonds_MelonEmulator_startEmulation(JNIEnv* env, jobject thiz)
     isThreadReallyPaused = false;
     limitFps = true;
     targetFps = 60;
-    isFastForwardEnabled = false;
+    isFastForwardEnabled.store(false);
 
     pthread_mutex_init(&emuThreadMutex, NULL);
     pthread_cond_init(&emuThreadCond, NULL);
@@ -519,8 +529,9 @@ Java_me_magnum_melonds_MelonEmulator_takeScreenshot(JNIEnv* env, jobject thiz)
 JNIEXPORT void JNICALL
 Java_me_magnum_melonds_MelonEmulator_setFastForwardEnabled(JNIEnv* env, jobject thiz, jboolean enabled)
 {
-    isFastForwardEnabled = enabled;
-    if (enabled) {
+    bool ffEnabled = (enabled == JNI_TRUE);
+    isFastForwardEnabled.store(ffEnabled);
+    if (ffEnabled) {
         limitFps = fastForwardSpeedMultiplier > 0;
         targetFps = 60 * fastForwardSpeedMultiplier;
     } else {
@@ -529,16 +540,7 @@ Java_me_magnum_melonds_MelonEmulator_setFastForwardEnabled(JNIEnv* env, jobject 
     }
 
     if (performanceHintSession != nullptr) {
-        if (enabled) {
-            if (fastForwardSpeedMultiplier > 0) {
-                auto frameDurationNs = static_cast<int64_t>(FRAME_DURATION_60FPS_NS / fastForwardSpeedMultiplier);
-                performanceHintSession->updateTargetWorkDuration(frameDurationNs);
-            } else {
-                performanceHintSession->updateTargetWorkDuration(FRAME_DURATION_1000FPS_NS);
-            }
-        } else {
-            performanceHintSession->updateTargetWorkDuration(FRAME_DURATION_60FPS_NS);
-        }
+        performanceHintSession->updateTargetWorkDuration(getEffectiveTargetFrameDurationNs());
     }
 }
 
@@ -560,17 +562,12 @@ Java_me_magnum_melonds_MelonEmulator_updateEmulatorConfiguration(JNIEnv* env, jo
 
     MelonDSAndroid::updateEmulatorConfiguration(std::make_unique<MelonDSAndroid::EmulatorConfiguration>(std::move(newConfiguration)));
 
-    if (isFastForwardEnabled) {
+    if (isFastForwardEnabled.load()) {
         limitFps = fastForwardSpeedMultiplier > 0;
         targetFps = 60 * fastForwardSpeedMultiplier;
 
         if (performanceHintSession != nullptr) {
-            if (fastForwardSpeedMultiplier > 0) {
-                auto frameDurationNs = static_cast<int64_t>(FRAME_DURATION_60FPS_NS / fastForwardSpeedMultiplier);
-                performanceHintSession->updateTargetWorkDuration(frameDurationNs);
-            } else {
-                performanceHintSession->updateTargetWorkDuration(FRAME_DURATION_1000FPS_NS);
-            }
+            performanceHintSession->updateTargetWorkDuration(getEffectiveTargetFrameDurationNs());
         }
     }
 }
@@ -641,7 +638,7 @@ void* emulate(void*)
         auto manager = PerformanceHintManagerFactory::create(jniEnvHandler);
         performanceHintSession = new ThreadSafePerformanceHintSession(std::move(manager));
         if (performanceHintSession != nullptr) {
-            performanceHintSession->createSession(gettid(), FRAME_DURATION_60FPS_NS);
+            performanceHintSession->createSession(gettid(), getEffectiveTargetFrameDurationNs());
         }
     } else {
         performanceHintSession = nullptr;

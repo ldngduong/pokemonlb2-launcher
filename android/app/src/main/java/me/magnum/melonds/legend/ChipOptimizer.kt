@@ -167,6 +167,7 @@ object ChipOptimizer {
                 putBoolean(PREF_CORE_CONFIG_APPLIED, true)
             }
         }
+        SpeedSettings.ensureDefaults(activity)
 
         // 3. Lock display refresh rate to 60.0Hz on LTPO/120Hz panels
         apply60HzDisplayLock(activity)

@@ -4,6 +4,18 @@ import tkinter as tk
 from tkinter import messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 from launcher_updates import APP_VERSION, connection_error, download_update, latest_update, mark_started, open_https, start_replacement
+from melonds_config import (
+    SPEED_OPTIONS,
+    SPEED_TO_LABEL,
+    apply_speed_and_hotkey_to_toml,
+    detect_ds_key_conflict,
+    load_launcher_settings,
+    qt_key_to_label,
+    resolve_melonds_toml_path,
+    save_launcher_settings,
+    tk_event_to_qt_key,
+    trigger_auto_fast_forward,
+)
 
 APP_TITLE = "Pokémon Legend Black 2"
 
@@ -197,9 +209,12 @@ class LauncherGUI:
 
         init_environment()
         self.ver_data = get_current_version()
+        self.launcher_settings = load_launcher_settings(APP_DIR)
         self.current_save_info = None
         self.is_overlay_open = False
         self.dl_cancelled = False
+        self._hotkey_capture_active = False
+        self._speed_dropdown_open = False
 
         self.setup_canvas()
         self.refresh_all_status()
@@ -355,6 +370,52 @@ class LauncherGUI:
         tx = (w * scale - tw) // 2 - bbox[0]
         ty = (h * scale - th) // 2 - bbox[1]
         d.text((tx, ty), text, font=t_font, fill=text_color)
+        resized = img.resize((w, h), Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(resized)
+
+    def make_rounded_box_texture(
+        self, w, h, radius, bg_color, border_color, border_w, text, text_color,
+        bold=True, font_size=12, align="center", chevron=False, checkmark=False,
+        accent_color=(148, 163, 184, 255), pad_x=14
+    ):
+        scale = 4
+        img = Image.new("RGBA", (w * scale, h * scale), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        r = min(radius * scale, (h * scale) // 2)
+        d.rounded_rectangle(
+            [(0, 0), (w * scale - 1, h * scale - 1)],
+            radius=r,
+            fill=bg_color,
+            outline=border_color,
+            width=border_w * scale if border_color else 0
+        )
+        t_font = get_custom_font(font_size * scale, bold=bold)
+        bbox = d.textbbox((0, 0), text, font=t_font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        ty = (h * scale - th) // 2 - bbox[1]
+        if align == "left":
+            tx = pad_x * scale - bbox[0]
+        else:
+            tx = (w * scale - tw) // 2 - bbox[0]
+        d.text((tx, ty), text, font=t_font, fill=text_color)
+
+        if chevron:
+            cx = w * scale - (pad_x + 4) * scale
+            cy = (h * scale) // 2
+            s = 4 * scale
+            d.polygon([(cx - s, cy - s // 2), (cx + s, cy - s // 2), (cx, cy + s // 2 + 2)], fill=accent_color)
+
+        if checkmark:
+            cx = w * scale - (pad_x + 5) * scale
+            cy = (h * scale) // 2
+            pts = [
+                (cx - 5 * scale, cy + 0 * scale),
+                (cx - 1 * scale, cy + 4 * scale),
+                (cx + 6 * scale, cy - 4 * scale),
+            ]
+            d.line(pts, fill=accent_color, width=2 * scale, joint="curve")
+
         resized = img.resize((w, h), Image.Resampling.LANCZOS)
         return ImageTk.PhotoImage(resized)
 
@@ -583,6 +644,25 @@ class LauncherGUI:
             return
         self.launch_game()
 
+    def resolve_emu_path(self):
+        emu_path = os.path.join(EMU_DIR, "melonDS.exe")
+        if os.path.exists(emu_path):
+            return emu_path
+        alt_emu = os.path.abspath(os.path.join(APP_DIR, "melonDS-1.1-win64", "melonDS.exe"))
+        if os.path.exists(alt_emu):
+            return alt_emu
+        return None
+
+    def apply_settings_to_melonds(self):
+        emu_path = self.resolve_emu_path()
+        if not emu_path:
+            return
+        try:
+            toml_path = resolve_melonds_toml_path(emu_path)
+            apply_speed_and_hotkey_to_toml(toml_path, self.launcher_settings)
+        except Exception as e:
+            print("Apply melonDS config warning:", e)
+
     def launch_game(self):
         rom_path, _ = self.get_current_rom_info()
 
@@ -592,17 +672,25 @@ class LauncherGUI:
 
         self.detect_and_sync_save(rom_path)
 
-        emu_path = os.path.join(EMU_DIR, "melonDS.exe")
-        if not os.path.exists(emu_path):
-            alt_emu = os.path.abspath(os.path.join(APP_DIR, "melonDS-1.1-win64", "melonDS.exe"))
-            if os.path.exists(alt_emu):
-                emu_path = alt_emu
-            else:
-                messagebox.showerror("Lỗi", f"Không tìm thấy emulator melonDS.exe tại:\n{emu_path}")
-                return
+        emu_path = self.resolve_emu_path()
+        if not emu_path:
+            default_emu = os.path.join(EMU_DIR, "melonDS.exe")
+            messagebox.showerror("Lỗi", f"Không tìm thấy emulator melonDS.exe tại:\n{default_emu}")
+            return
+
+        self.launcher_settings = load_launcher_settings(APP_DIR)
+        self.apply_settings_to_melonds()
 
         try:
             self.game_proc = subprocess.Popen([emu_path, rom_path])
+
+            if self.launcher_settings.get("auto_fast_forward"):
+                ff_qt = self.launcher_settings["ff_hotkey_qt"]
+                threading.Thread(
+                    target=trigger_auto_fast_forward,
+                    args=(self.game_proc.pid, ff_qt),
+                    daemon=True
+                ).start()
 
             def monitor_game(p=self.game_proc, r=rom_path):
                 p.wait()
@@ -625,7 +713,22 @@ class LauncherGUI:
     # IN-CANVAS OVERLAY SYSTEM (100% Free of Win32 Freezes or Grabbing Deadlocks)
     # =========================================================================
 
+    def _stop_hotkey_capture(self):
+        if getattr(self, "_hotkey_capture_active", False):
+            self._hotkey_capture_active = False
+            try:
+                self.root.unbind("<KeyPress>")
+            except Exception:
+                pass
+
+    def _close_speed_dropdown(self):
+        self._speed_dropdown_open = False
+        self.canvas.delete("speed_dropdown")
+        self._dropdown_refs = []
+
     def close_overlay(self):
+        self._stop_hotkey_capture()
+        self._close_speed_dropdown()
         self.canvas.delete("modal_layer")
         if hasattr(self, "entry_server") and self.entry_server:
             try:
@@ -637,16 +740,146 @@ class LauncherGUI:
         self.is_overlay_open = False
         self.refresh_all_status()
 
-    def show_settings_overlay(self):
+    def _on_select_ff_speed(self, speed_key):
+        self._close_speed_dropdown()
+        self.launcher_settings["fast_forward_speed"] = speed_key
+        self.launcher_settings = save_launcher_settings(APP_DIR, self.launcher_settings)
+        if not self.is_game_running():
+            self.apply_settings_to_melonds()
+        self.show_settings_overlay()
+
+    def _on_toggle_auto_ff(self):
+        self._stop_hotkey_capture()
+        self._close_speed_dropdown()
+        self.launcher_settings["auto_fast_forward"] = not self.launcher_settings.get("auto_fast_forward", False)
+        self.launcher_settings = save_launcher_settings(APP_DIR, self.launcher_settings)
+        self.show_settings_overlay()
+
+    def _toggle_speed_dropdown(self, anchor_x, anchor_y, width):
+        self._stop_hotkey_capture()
+        if self._speed_dropdown_open:
+            self._close_speed_dropdown()
+            return
+        self._speed_dropdown_open = True
+        self.canvas.delete("speed_dropdown")
+
+        item_h = 34
+        pad_v = 4
+        menu_h = item_h * len(SPEED_OPTIONS) + pad_v * 2
+        menu_y = anchor_y + 4
+
+        bg_img = Image.new("RGBA", (width, menu_h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(bg_img)
+        d.rounded_rectangle(
+            [(0, 0), (width - 1, menu_h - 1)],
+            radius=10,
+            fill=(11, 18, 32, 252),
+            outline=(56, 189, 248, 220),
+            width=1
+        )
+        bg_photo = ImageTk.PhotoImage(bg_img)
+        it_bg = self.canvas.create_image(anchor_x, menu_y, anchor="nw", image=bg_photo, tags=("modal_layer", "speed_dropdown"))
+        self.canvas.tag_bind(it_bg, "<Button-1>", lambda e: "break")
+
+        refs = [bg_photo]
+        current_speed = self.launcher_settings.get("fast_forward_speed", "3x")
+        for idx, (s_key, _fps, s_label) in enumerate(SPEED_OPTIONS):
+            selected = (s_key == current_speed)
+            iy = menu_y + pad_v + idx * item_h
+            img_n = self.make_rounded_box_texture(
+                width - 8, item_h - 2, 7,
+                (14, 165, 233, 40) if selected else (0, 0, 0, 0),
+                None, 0,
+                s_label,
+                (56, 189, 248, 255) if selected else (226, 232, 240, 255),
+                bold=selected, font_size=12, align="left",
+                checkmark=selected, accent_color=(56, 189, 248, 255), pad_x=12
+            )
+            img_h = self.make_rounded_box_texture(
+                width - 8, item_h - 2, 7,
+                (30, 41, 59, 255),
+                None, 0,
+                s_label,
+                (255, 255, 255, 255),
+                bold=True, font_size=12, align="left",
+                checkmark=selected, accent_color=(56, 189, 248, 255), pad_x=12
+            )
+            refs.extend([img_n, img_h])
+            it = self.canvas.create_image(anchor_x + 4, iy + 1, anchor="nw", image=img_n, tags=("modal_layer", "speed_dropdown"))
+            self.canvas.tag_bind(it, "<Enter>", lambda e, item=it, im=img_h: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(item, image=im)))
+            self.canvas.tag_bind(it, "<Leave>", lambda e, item=it, im=img_n: (self.canvas.config(cursor=""), self.canvas.itemconfig(item, image=im)))
+            self.canvas.tag_bind(it, "<Button-1>", lambda e, k=s_key: self._on_select_ff_speed(k))
+
+        self._dropdown_refs = refs
+
+    def _start_hotkey_capture(self):
+        self._close_speed_dropdown()
+        if self._hotkey_capture_active:
+            self._stop_hotkey_capture()
+            self.show_settings_overlay()
+            return
+        self._hotkey_capture_active = True
+        self.show_settings_overlay(keep_capture=True)
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+        self.root.bind("<KeyPress>", self._on_hotkey_keypress)
+
+    def _on_hotkey_keypress(self, event):
+        if not self._hotkey_capture_active:
+            return
+        if getattr(event, "keysym", "") == "Escape":
+            self._stop_hotkey_capture()
+            self.show_settings_overlay()
+            return "break"
+
+        qt_code = tk_event_to_qt_key(event)
+        if qt_code is None:
+            # Pure modifier key or unsupported key: keep waiting
+            return "break"
+
+        self._stop_hotkey_capture()
+        label = qt_key_to_label(qt_code)
+
+        emu_path = self.resolve_emu_path()
+        if emu_path:
+            toml_path = resolve_melonds_toml_path(emu_path)
+            conflicts = detect_ds_key_conflict(toml_path, qt_code)
+            if conflicts:
+                joined = ", ".join(conflicts)
+                ans = messagebox.askyesno(
+                    "Trùng phím điều khiển DS",
+                    f"Phím '{label}' đang trùng với nút DS [{joined}] trong melonDS.\n\n"
+                    f"Bạn vẫn muốn gán phím '{label}' để bật/tắt Fast Forward chứ?"
+                )
+                if not ans:
+                    self.show_settings_overlay()
+                    return "break"
+
+        self.launcher_settings["ff_hotkey_qt"] = qt_code
+        self.launcher_settings["ff_hotkey_label"] = label
+        self.launcher_settings = save_launcher_settings(APP_DIR, self.launcher_settings)
+        if not self.is_game_running():
+            self.apply_settings_to_melonds()
+        self.show_settings_overlay()
+        return "break"
+
+    def show_settings_overlay(self, keep_capture=False):
+        was_capturing = keep_capture and self._hotkey_capture_active
         self.close_overlay()
         self.is_overlay_open = True
+        if was_capturing:
+            self._hotkey_capture_active = True
 
-        # 1. Dim background sheet (clicking it closes the modal)
-        self.canvas.create_image(0, 0, anchor="nw", image=self.dim_photo, tags="modal_layer")
-        self.canvas.tag_bind("modal_layer", "<Button-1>", lambda e: self.close_overlay())
+        self.launcher_settings = load_launcher_settings(APP_DIR)
 
-        # Card geometry
-        MW, MH = 560, 410
+        # 1. Dim background sheet (clicking outside card closes the modal)
+        it_dim = self.canvas.create_image(0, 0, anchor="nw", image=self.dim_photo, tags="modal_layer")
+        self.canvas.tag_bind(it_dim, "<Button-1>", lambda e: self.close_overlay())
+
+        # Card geometry (compact, balanced inside 960x540)
+        MW, MH = 580, 460
         x1, y1 = (WIN_W - MW) // 2, (WIN_H - MH) // 2
         x2, y2 = x1 + MW, y1 + MH
 
@@ -656,7 +889,7 @@ class LauncherGUI:
         c_draw.rounded_rectangle([(0, 0), (MW - 1, MH - 1)], radius=16, fill=(11, 15, 25, 250), outline=(30, 41, 59, 255), width=2)
 
         # Card Title
-        c_draw.text((36, 24), "CÀI ĐẶT & QUẢN LÝ", font=get_custom_font(20, bold=True), fill=(255, 255, 255, 255))
+        c_draw.text((32, 20), "CÀI ĐẶT & QUẢN LÝ", font=get_custom_font(20, bold=True), fill=(255, 255, 255, 255))
 
         # Card Subtitle
         rom_path, v = self.get_current_rom_info()
@@ -665,58 +898,137 @@ class LauncherGUI:
             save_txt = f"{self.current_save_info['name']} ({self.current_save_info['size_kb']} KB)"
         else:
             save_txt = "Chưa có file save trong thư mục Game"
-        c_draw.text((36, 54), f"Phiên bản: {ver_display}   •   Save: {save_txt}", font=get_custom_font(12, bold=False), fill=(148, 163, 184, 255))
+        c_draw.text((32, 48), f"Phiên bản: {ver_display}   •   Save: {save_txt}", font=get_custom_font(12, bold=False), fill=(148, 163, 184, 255))
 
         # Dividers
-        c_draw.line([(36, 78), (MW - 36, 78)], fill=(30, 41, 59, 255), width=1)
-        c_draw.line([(36, 260), (MW - 36, 260)], fill=(30, 41, 59, 255), width=1)
+        c_draw.line([(32, 72), (MW - 32, 72)], fill=(30, 41, 59, 255), width=1)
+        c_draw.line([(32, 180), (MW - 32, 180)], fill=(30, 41, 59, 255), width=1)
 
-        # Server Label
-        c_draw.text((36, 276), "MÁY CHỦ CẬP NHẬT:", font=get_custom_font(11, bold=True), fill=(148, 163, 184, 255))
+        # Speed section header + sleek inner container
+        c_draw.text((32, 191), "TỐC ĐỘ GAME (FAST FORWARD)", font=get_custom_font(11, bold=True), fill=(56, 189, 248, 255))
+        c_draw.rounded_rectangle([(32, 211), (MW - 32, 367)], radius=12, fill=(15, 23, 42, 235), outline=(51, 65, 85, 220), width=1)
+        c_draw.line([(48, 263), (MW - 48, 263)], fill=(30, 41, 59, 255), width=1)
+        c_draw.line([(48, 315), (MW - 48, 315)], fill=(30, 41, 59, 255), width=1)
 
-        # Footer Tip
-        c_draw.text((36, 358), "Lưu ý: Kéo thả file save (.sav) cũ vào thư mục Game rồi bấm [Quét & Chuẩn Hóa Save]", font=get_custom_font(11, bold=False), fill=(100, 116, 139, 255))
+        # Row labels inside speed panel
+        row_font = get_custom_font(13, bold=True)
+        c_draw.text((48, 237), "Tốc độ Fast Forward", font=row_font, fill=(241, 245, 249, 255), anchor="lm")
+        c_draw.text((48, 289), "Tự động bật Fast Forward", font=row_font, fill=(241, 245, 249, 255), anchor="lm")
+        c_draw.text((48, 341), "Phím tắt bật/tắt", font=row_font, fill=(241, 245, 249, 255), anchor="lm")
+
+        # Dynamic status hint under speed panel
+        if self._hotkey_capture_active:
+            hint_txt = "Nhấn 1 phím bất kỳ để gán cho Fast Forward (bấm Esc để hủy)."
+            hint_col = (56, 189, 248, 255)
+        elif self.is_game_running():
+            hint_txt = "Game đang mở: tốc độ & phím tắt mới sẽ áp dụng ở lần mở game tiếp theo."
+            hint_col = (251, 191, 36, 255)
+        else:
+            hint_txt = "Phím tắt hoạt động dạng bật/tắt trong melonDS (tự động tắt xung đột phím giữ)."
+            hint_col = (148, 163, 184, 255)
+        c_draw.text((32, 379), hint_txt, font=get_custom_font(11, bold=False), fill=hint_col)
+
+        # Bottom divider + footer tip
+        c_draw.line([(32, 408), (MW - 32, 408)], fill=(30, 41, 59, 255), width=1)
+        c_draw.text((32, 422), "Lưu ý: Kéo thả file save (.sav) cũ vào thư mục Game rồi bấm [Quét & Chuẩn Hóa Save]", font=get_custom_font(11, bold=False), fill=(100, 116, 139, 255))
 
         self.modal_card_photo = ImageTk.PhotoImage(card_img)
         it_card = self.canvas.create_image(x1, y1, anchor="nw", image=self.modal_card_photo, tags="modal_layer")
-        # Prevent clicks on card from closing the modal
-        self.canvas.tag_bind(it_card, "<Button-1>", lambda e: "break")
 
-        # 3. Pill Buttons inside Modal
-        btn_w = 488
-        btn_h = 42
+        def on_card_click(_e):
+            if self._speed_dropdown_open:
+                self._close_speed_dropdown()
+            elif self._hotkey_capture_active:
+                self._stop_hotkey_capture()
+                self.show_settings_overlay()
+            return "break"
 
-        # Button 1: Mở thư mục Game
-        img_m_game_n = self.make_pill_texture(btn_w, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=13)
-        img_m_game_h = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=13)
-        it_m_game = self.canvas.create_image(x1 + 36, y1 + 95, anchor="nw", image=img_m_game_n, tags="modal_layer")
+        self.canvas.tag_bind(it_card, "<Button-1>", on_card_click)
+
+        # 3. Management Pill Buttons (compact 2x2 grid)
+        btn_h = 38
+        w_half = 252
+
+        # Row 1 Left: Mở thư mục Game
+        img_m_game_n = self.make_pill_texture(w_half, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=12)
+        img_m_game_h = self.make_pill_texture(w_half, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=12)
+        it_m_game = self.canvas.create_image(x1 + 32, y1 + 84, anchor="nw", image=img_m_game_n, tags="modal_layer")
         self.canvas.tag_bind(it_m_game, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_m_game, image=img_m_game_h)))
         self.canvas.tag_bind(it_m_game, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_game, image=img_m_game_n)))
         self.canvas.tag_bind(it_m_game, "<Button-1>", lambda e: self.open_game_folder())
 
-        # Button 2: Quét & Chuẩn Hóa Save
-        img_m_sync_n = self.make_pill_texture(btn_w, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "QUÉT & CHUẨN HÓA SAVE", (255, 255, 255, 255), bold=True, font_size=13)
-        img_m_sync_h = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "QUÉT & CHUẨN HÓA SAVE", (255, 255, 255, 255), bold=True, font_size=13)
-        it_m_sync = self.canvas.create_image(x1 + 36, y1 + 148, anchor="nw", image=img_m_sync_n, tags="modal_layer")
+        # Row 1 Right: Quét & Chuẩn Hóa Save
+        img_m_sync_n = self.make_pill_texture(w_half, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "QUÉT & CHUẨN HÓA SAVE", (255, 255, 255, 255), bold=True, font_size=12)
+        img_m_sync_h = self.make_pill_texture(w_half, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "QUÉT & CHUẨN HÓA SAVE", (255, 255, 255, 255), bold=True, font_size=12)
+        it_m_sync = self.canvas.create_image(x1 + 296, y1 + 84, anchor="nw", image=img_m_sync_n, tags="modal_layer")
         self.canvas.tag_bind(it_m_sync, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_m_sync, image=img_m_sync_h)))
         self.canvas.tag_bind(it_m_sync, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_sync, image=img_m_sync_n)))
         self.canvas.tag_bind(it_m_sync, "<Button-1>", lambda e: self.on_click_sync_save())
 
-        # Button 3: Tải lại từ server
-        img_m_dl_n = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 255), None, 0, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=13)
-        img_m_dl_h = self.make_pill_texture(btn_w, btn_h, (235, 240, 250, 255), (56, 189, 248, 255), 1, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=13)
-        it_m_dl = self.canvas.create_image(x1 + 36, y1 + 201, anchor="nw", image=img_m_dl_n, tags="modal_layer")
+        # Row 2 Left: Tải lại từ server
+        img_m_dl_n = self.make_pill_texture(330, btn_h, (255, 255, 255, 255), None, 0, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
+        img_m_dl_h = self.make_pill_texture(330, btn_h, (235, 240, 250, 255), (56, 189, 248, 255), 1, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
+        it_m_dl = self.canvas.create_image(x1 + 32, y1 + 130, anchor="nw", image=img_m_dl_n, tags="modal_layer")
         self.canvas.tag_bind(it_m_dl, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_m_dl, image=img_m_dl_h)))
         self.canvas.tag_bind(it_m_dl, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_dl, image=img_m_dl_n)))
         self.canvas.tag_bind(it_m_dl, "<Button-1>", lambda e: self.trigger_full_download())
 
-        # 4. Open Server Button
-        img_m_gh_n = self.make_pill_texture(btn_w, 38, (15, 23, 42, 220), (255, 255, 255, 180), 1, "MỞ SERVER", (255, 255, 255, 255), bold=True, font_size=12)
-        img_m_gh_h = self.make_pill_texture(btn_w, 38, (255, 255, 255, 40), (255, 255, 255, 255), 2, "MỞ SERVER", (255, 255, 255, 255), bold=True, font_size=12)
-        it_m_gh = self.canvas.create_image(x1 + 36, y1 + 300, anchor="nw", image=img_m_gh_n, tags="modal_layer")
+        # Row 2 Right: Mở Server
+        img_m_gh_n = self.make_pill_texture(174, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "MỞ SERVER", (255, 255, 255, 255), bold=True, font_size=12)
+        img_m_gh_h = self.make_pill_texture(174, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "MỞ SERVER", (255, 255, 255, 255), bold=True, font_size=12)
+        it_m_gh = self.canvas.create_image(x1 + 374, y1 + 130, anchor="nw", image=img_m_gh_n, tags="modal_layer")
         self.canvas.tag_bind(it_m_gh, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_m_gh, image=img_m_gh_h)))
         self.canvas.tag_bind(it_m_gh, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_gh, image=img_m_gh_n)))
         self.canvas.tag_bind(it_m_gh, "<Button-1>", lambda e: webbrowser.open(GITHUB_RELEASES_PAGE))
+
+        # 4. Speed Controls inside Speed Panel
+        # Control 1: Fast Forward Speed Dropdown
+        cur_speed_key = self.launcher_settings.get("fast_forward_speed", "3x")
+        cur_speed_label = SPEED_TO_LABEL.get(cur_speed_key, "3x (180 FPS)")
+        dd_x, dd_y, dd_w, dd_h = x1 + 342, y1 + 221, 190, 32
+        img_dd_n = self.make_rounded_box_texture(
+            dd_w, dd_h, 9, (11, 15, 25, 255), (100, 116, 139, 220), 1,
+            cur_speed_label, (255, 255, 255, 255), bold=True, font_size=12,
+            align="left", chevron=True, accent_color=(56, 189, 248, 255), pad_x=14
+        )
+        img_dd_h = self.make_rounded_box_texture(
+            dd_w, dd_h, 9, (30, 41, 59, 255), (56, 189, 248, 255), 1,
+            cur_speed_label, (255, 255, 255, 255), bold=True, font_size=12,
+            align="left", chevron=True, accent_color=(56, 189, 248, 255), pad_x=14
+        )
+        it_dd = self.canvas.create_image(dd_x, dd_y, anchor="nw", image=img_dd_n, tags="modal_layer")
+        self.canvas.tag_bind(it_dd, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_dd, image=img_dd_h)))
+        self.canvas.tag_bind(it_dd, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_dd, image=img_dd_n)))
+        self.canvas.tag_bind(it_dd, "<Button-1>", lambda e: self._toggle_speed_dropdown(dd_x, dd_y + dd_h, dd_w))
+
+        # Control 2: Auto Fast Forward Toggle Button (TẮT / BẬT)
+        auto_on = bool(self.launcher_settings.get("auto_fast_forward", False))
+        tg_w, tg_h = 112, 32
+        if auto_on:
+            img_tg_n = self.make_pill_texture(tg_w, tg_h, (56, 189, 248, 255), None, 0, "BẬT", (5, 8, 15, 255), bold=True, font_size=12)
+            img_tg_h = self.make_pill_texture(tg_w, tg_h, (125, 211, 252, 255), (255, 255, 255, 220), 1, "BẬT", (5, 8, 15, 255), bold=True, font_size=12)
+        else:
+            img_tg_n = self.make_pill_texture(tg_w, tg_h, (30, 41, 59, 255), (100, 116, 139, 190), 1, "TẮT", (148, 163, 184, 255), bold=True, font_size=12)
+            img_tg_h = self.make_pill_texture(tg_w, tg_h, (51, 65, 85, 255), (226, 232, 240, 220), 1, "TẮT", (255, 255, 255, 255), bold=True, font_size=12)
+        it_tg = self.canvas.create_image(x1 + 420, y1 + 273, anchor="nw", image=img_tg_n, tags="modal_layer")
+        self.canvas.tag_bind(it_tg, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_tg, image=img_tg_h)))
+        self.canvas.tag_bind(it_tg, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_tg, image=img_tg_n)))
+        self.canvas.tag_bind(it_tg, "<Button-1>", lambda e: self._on_toggle_auto_ff())
+
+        # Control 3: Hotkey Capture Button
+        hk_w, hk_h = 190, 32
+        if self._hotkey_capture_active:
+            hk_txt = "Nhấn phím... (Esc hủy)"
+            img_hk_n = self.make_rounded_box_texture(hk_w, hk_h, 9, (14, 165, 233, 55), (56, 189, 248, 255), 2, hk_txt, (56, 189, 248, 255), bold=True, font_size=11)
+            img_hk_h = self.make_rounded_box_texture(hk_w, hk_h, 9, (14, 165, 233, 85), (125, 211, 252, 255), 2, hk_txt, (255, 255, 255, 255), bold=True, font_size=11)
+        else:
+            hk_txt = self.launcher_settings.get("ff_hotkey_label") or qt_key_to_label(self.launcher_settings.get("ff_hotkey_qt", 16777217))
+            img_hk_n = self.make_rounded_box_texture(hk_w, hk_h, 9, (11, 15, 25, 255), (100, 116, 139, 220), 1, hk_txt, (255, 255, 255, 255), bold=True, font_size=12)
+            img_hk_h = self.make_rounded_box_texture(hk_w, hk_h, 9, (30, 41, 59, 255), (56, 189, 248, 255), 1, hk_txt, (56, 189, 248, 255), bold=True, font_size=12)
+        it_hk = self.canvas.create_image(x1 + 342, y1 + 325, anchor="nw", image=img_hk_n, tags="modal_layer")
+        self.canvas.tag_bind(it_hk, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_hk, image=img_hk_h)))
+        self.canvas.tag_bind(it_hk, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_hk, image=img_hk_n)))
+        self.canvas.tag_bind(it_hk, "<Button-1>", lambda e: self._start_hotkey_capture())
 
         # 5. Top Right Close Button (Vector Lines)
         cx, cy = x2 - 28, y1 + 28
@@ -730,7 +1042,9 @@ class LauncherGUI:
         # Keep Python object references to prevent garbage collection
         self._modal_refs = [
             img_m_game_n, img_m_game_h, img_m_sync_n, img_m_sync_h,
-            img_m_dl_n, img_m_dl_h, img_m_gh_n, img_m_gh_h, self.modal_card_photo
+            img_m_dl_n, img_m_dl_h, img_m_gh_n, img_m_gh_h,
+            img_dd_n, img_dd_h, img_tg_n, img_tg_h, img_hk_n, img_hk_h,
+            self.modal_card_photo
         ]
 
     def open_game_folder(self):

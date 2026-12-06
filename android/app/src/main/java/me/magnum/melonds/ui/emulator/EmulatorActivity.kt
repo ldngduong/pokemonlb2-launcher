@@ -210,11 +210,15 @@ class EmulatorActivity : AppCompatActivity() {
             viewModel.pauseEmulator(true)
         }
 
-        override fun onFastForwardPressed() {
-            fastForwardEnabled = !fastForwardEnabled
+        fun setFastForwardEnabled(enabled: Boolean) {
+            fastForwardEnabled = enabled
             binding.viewLayoutControls.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, fastForwardEnabled)
             presentation?.layoutView?.setLayoutComponentToggleState(LayoutComponent.BUTTON_FAST_FORWARD_TOGGLE, fastForwardEnabled)
             MelonEmulator.setFastForwardEnabled(fastForwardEnabled)
+        }
+
+        override fun onFastForwardPressed() {
+            setFastForwardEnabled(!fastForwardEnabled)
         }
 
         override fun onMicrophonePressed() {
@@ -244,6 +248,8 @@ class EmulatorActivity : AppCompatActivity() {
             viewModel.onOpenRewind()
         }
     }
+    private var autoFastForwardApplied = false
+
     private val settingsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.onSettingsChanged()
         setupSustainedPerformanceMode()
@@ -570,6 +576,12 @@ class EmulatorActivity : AppCompatActivity() {
                             backPressedCallback.isEnabled = true
                             if (it is EmulatorState.RunningRom) {
                                 startMotionManagerIfNeeded(it.rom)
+                                if (!autoFastForwardApplied) {
+                                    autoFastForwardApplied = true
+                                    if (me.magnum.melonds.legend.SpeedSettings.isAutoFastForwardEnabled(this@EmulatorActivity)) {
+                                        frontendInputHandler.setFastForwardEnabled(true)
+                                    }
+                                }
                             }
                         }
                         is EmulatorState.RomLoadError -> {
@@ -704,6 +716,8 @@ class EmulatorActivity : AppCompatActivity() {
                     .setTitle(getString(R.string.title_emulator_running))
                     .setMessage(getString(R.string.message_stop_emulation))
                     .setPositiveButton(R.string.ok) { _, _ ->
+                        autoFastForwardApplied = false
+                        frontendInputHandler.setFastForwardEnabled(false)
                         setIntent(intent)
                         viewModel.relaunchWithNewArgs(launchArgs)
                     }

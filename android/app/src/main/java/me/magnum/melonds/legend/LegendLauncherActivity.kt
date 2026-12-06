@@ -22,6 +22,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -82,6 +83,8 @@ class LegendLauncherActivity : AppCompatActivity() {
     // Settings modal views
     private lateinit var btnSettingsCloseX: TextView
     private lateinit var tvSettingsSubtitle: TextView
+    private lateinit var btnSetFfSpeed: Button
+    private lateinit var btnSetAutoFf: Button
     private lateinit var btnSetOpenFolder: Button
     private lateinit var btnSetSyncSave: Button
     private lateinit var btnSetPickSave: Button
@@ -280,6 +283,8 @@ class LegendLauncherActivity : AppCompatActivity() {
 
         btnSettingsCloseX = findViewById(R.id.btnSettingsCloseX)
         tvSettingsSubtitle = findViewById(R.id.tvSettingsSubtitle)
+        btnSetFfSpeed = findViewById(R.id.btnSetFfSpeed)
+        btnSetAutoFf = findViewById(R.id.btnSetAutoFf)
         btnSetOpenFolder = findViewById(R.id.btnSetOpenFolder)
         btnSetSyncSave = findViewById(R.id.btnSetSyncSave)
         btnSetPickSave = findViewById(R.id.btnSetPickSave)
@@ -378,6 +383,12 @@ class LegendLauncherActivity : AppCompatActivity() {
 
         // Settings overlay
         btnSettingsCloseX.setOnClickListener { closeOverlay() }
+        btnSetFfSpeed.setOnClickListener { showSpeedDropdownMenu(it) }
+        btnSetAutoFf.setOnClickListener {
+            val next = !SpeedSettings.isAutoFastForwardEnabled(this)
+            SpeedSettings.setAutoFastForwardEnabled(this, next)
+            refreshSpeedControls()
+        }
         btnSetOpenFolder.setOnClickListener { openGameFolder() }
         btnSetSyncSave.setOnClickListener { onClickSyncSave() }
         btnSetPickSave.setOnClickListener { pickSaveLauncher.launch(arrayOf("*/*")) }
@@ -613,7 +624,37 @@ class LegendLauncherActivity : AppCompatActivity() {
         tvSettingsSubtitle.text = "Phiên bản: $verDisplay   •   Save: $saveTxt"
         val profileShort = ChipOptimizer.getHeaderBadgeLabel(selectedChipProfile, hwInfo)
         btnSetChipProfile.text = "TỐI ƯU CHIP & NHÂN ($profileShort)"
+        refreshSpeedControls()
         openModalCard(cardSettings)
+    }
+
+    private fun refreshSpeedControls() {
+        btnSetFfSpeed.text = SpeedSettings.getSpeedDisplayLabel(this)
+        val autoOn = SpeedSettings.isAutoFastForwardEnabled(this)
+        btnSetAutoFf.text = if (autoOn) "BẬT" else "TẮT"
+        btnSetAutoFf.setBackgroundResource(
+            if (autoOn) R.drawable.bg_pill_cyan else R.drawable.bg_pill_muted
+        )
+        btnSetAutoFf.setTextColor(
+            if (autoOn) Color.parseColor("#05080F") else Color.parseColor("#94A3B8")
+        )
+    }
+
+    private fun showSpeedDropdownMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        val selected = SpeedSettings.getSelectedSpeed(this)
+        FastForwardSpeed.entries.forEachIndexed { index, speed ->
+            val prefix = if (speed == selected) "✓ " else "   "
+            popup.menu.add(0, index, index, "$prefix${speed.label}")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            FastForwardSpeed.entries.getOrNull(item.itemId)?.let { chosen ->
+                SpeedSettings.setSpeed(this, chosen)
+                refreshSpeedControls()
+            }
+            true
+        }
+        popup.show()
     }
 
     private fun showChipProfileOverlay() {

@@ -221,8 +221,8 @@ Firmware generateFirmware(const EmulatorConfiguration& configuration, int type, 
                 Firmware::ExtendedWifiAccessPoint(),
             };
             firmware.UpdateChecksums();
-            CloseFile(f);
         }
+        CloseFile(f);
     }
 
     customizeFirmware(configuration, firmware, true, instanceId);
