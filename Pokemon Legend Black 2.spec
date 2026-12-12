@@ -23,6 +23,7 @@ exe = EXE(
     a.datas,
     [],
     name='Pokemon Legend Black 2',
+    icon='assets/launcher.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
