@@ -5,6 +5,7 @@
 .cxx
 .DS_Store
 /build
+/launcher/build/
 /captures
 .externalNativeBuild
 .kotlin

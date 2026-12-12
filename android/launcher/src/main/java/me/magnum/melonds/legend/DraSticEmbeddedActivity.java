@@ -1,0 +1,1014 @@
+package me.magnum.melonds.legend;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.Configuration;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.CornerPathEffect;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Region;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.hardware.input.InputManager;
+import android.media.AudioManager;
+import android.opengl.GLSurfaceView;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import com.dsemu.drastic.DraSticJNI;
+import com.dsemu.drastic.filesystem.DraSticPathCache;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Arrays;
+import me.magnum.melonds.R;
+
+public final class DraSticEmbeddedActivity extends Activity implements InputManager.InputDeviceListener {
+    private static final int TOUCH = 1 << 31;
+    private static final long LUA_ENABLED = 1L << 42;
+    private static final long RAW_SAVE = 1L << 50;
+    private static final long FAST_FORWARD = 1L << 29;
+    private static final long SOUND = 1L << 31;
+    private static final long DEFAULT_AUDIO_LATENCY = 3L << 8;
+    private static final int STYLUS = 12;
+    private static final int DIRECTION_PAD = 13;
+    private static final int SPEED_BUTTON = 14;
+    private static final int MENU_BUTTON = 15;
+    private static final int OVERLAY_GAP = -2;
+    private static final int[] FACE_KEYS = {0, 1, 10, 11};
+    private static final String[] LABELS = {"A", "B", "SELECT", "START", "", "", "", "", "R", "L", "X", "Y"};
+    // DS hardware order -> DraStic JNI order (Up, Down, Left, Right, A, B, X, Y, L, R, Start, Select).
+    private static final int[] NATIVE_BITS = {4, 5, 11, 10, 3, 2, 0, 1, 9, 8, 6, 7};
+    private volatile boolean running;
+    private boolean exitRequested;
+    private EmbeddedRelay relay;
+    private final Object frames = new Object();
+    private long config = RAW_SAVE | SOUND | 32L | DEFAULT_AUDIO_LATENCY | (4L << 16);
+    private boolean doubleSpeed;
+    private Screens screens;
+    private GLSurfaceView surface;
+    private DraSticVideo video;
+    private InputManager inputManager;
+    private int pad;
+    private int hat;
+    private int virtualPad;
+    private int touch;
+    private ShellColor shellColor;
+    private boolean useJoystick;
+
+    private enum ShellColor {
+        KYUREM("Kyurem", 0xff15283e, 0xff99dcf3),
+        VIOLET("Tím", 0xff030164, 0xffe8e085),
+        NAVY("Xanh navy", 0xff01204e, 0xfffaa968),
+        TEAL("Xanh ngọc", 0xff028391, 0xfff6dcac),
+        CREAM("Kem", 0xfff6dcac, 0xff028391),
+        APRICOT("Cam đào", 0xfffaa968, 0xff01204e),
+        VERMILION("Đỏ cam", 0xfff85525, 0xfff6dcac);
+
+        final String label;
+        final int base;
+        final int accent;
+
+        ShellColor(String label, int base, int accent) {
+            this.label = label;
+            this.base = base;
+            this.accent = accent;
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        enableEdgeToEdge();
+        inputManager = getSystemService(InputManager.class);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            View decor = getWindow().getDecorView();
+            decor.post(() -> {
+                WindowInsetsController insets = decor.getWindowInsetsController();
+                if (insets == null) return;
+                insets.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                insets.hide(WindowInsets.Type.systemBars());
+            });
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(5894);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::onBackPressed);
+        }
+        String storedColor = getPreferences(MODE_PRIVATE).getString("shell_color", ShellColor.KYUREM.name());
+        useJoystick = getPreferences(MODE_PRIVATE).getBoolean("virtual_joystick", false);
+        shellColor = ShellColor.KYUREM;
+        for (ShellColor color : ShellColor.values()) {
+            if (color.name().equals(storedColor)) shellColor = color;
+        }
+        String speed = getIntent().getStringExtra(DraSticSession.SPEED);
+        if ("2".equals(speed)) {
+            doubleSpeed = true;
+            config |= 2L << 12;
+        } else if ("-1".equals(speed)) {
+            config |= 5L << 12;
+        } else {
+            config |= 3L << 12;
+        }
+        if (getIntent().getBooleanExtra(DraSticSession.AUTO_FAST_FORWARD, false)) config |= FAST_FORWARD;
+        boolean online = getIntent().getBooleanExtra(DraSticSession.ONLINE, false);
+        if (online) config |= LUA_ENABLED;
+        File root = DraSticSession.dataDirectory(this);
+        String romPath = getIntent().getStringExtra(DraSticSession.ROM);
+        if (romPath == null) { finish(); return; }
+        File rom = new File(romPath);
+        try {
+            for (String folder : new String[]{"backup", "scripts", "config", "system", "savestates", "cheats", "user"}) {
+                new File(root, folder).mkdirs();
+            }
+            copyAsset(root, "game_database.xml", "game_database.xml");
+            copyAsset(root, "LC_default.dat", "config/LC_default.dat");
+            copyAsset(root, "drastic_bios_arm7.bin", "system/drastic_bios_arm7.bin");
+            copyAsset(root, "drastic_bios_arm9.bin", "system/drastic_bios_arm9.bin");
+            if (!rom.isFile()) throw new IOException("Không tìm thấy ROM DraStic.");
+            DraSticPathCache.configure(root, rom);
+            DraSticJNI.onInit(this, 109, Build.VERSION.SDK_INT);
+            Log.i("EmbeddedDraStic", "Loaded DraStic " + DraSticJNI.getVersionString(0));
+            DraSticJNI.setFirmwareUserdata("Legend", 0x070701);
+            DraSticJNI.setAutosaveInterval(0);
+            DraSticJNI.setAudioVolume(100);
+            if (online) {
+                relay = new EmbeddedRelay(root);
+                relay.start();
+            } else {
+                Toast.makeText(this, "ROM này chơi offline. Bản tương thích DraStic cần thiết để chơi online.", Toast.LENGTH_LONG).show();
+            }
+            final long startupConfig = config;
+            running = true;
+            surface = new GLSurfaceView(this);
+            surface.setEGLContextClientVersion(2);
+            surface.setPreserveEGLContextOnPause(true);
+            video = new DraSticVideo(frames, () -> running);
+            surface.setRenderer(video);
+            screens = new Screens();
+            FrameLayout game = new FrameLayout(this);
+            game.addView(surface);
+            game.addView(screens);
+            ViewCompat.setOnApplyWindowInsetsListener(game, (view, insets) -> {
+                screens.setSafeArea(insets.getInsets(WindowInsetsCompat.Type.displayCutout()
+                        | WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.mandatorySystemGestures()));
+                return insets;
+            });
+            setContentView(game);
+            ViewCompat.requestApplyInsets(game);
+            screens.post(this::updatePresentationRate);
+            new Thread(() -> {
+                boolean result = DraSticJNI.startGame(rom.getAbsolutePath(), -1, startupConfig, 0, false, -1);
+                synchronized (frames) {
+                    running = false;
+                    DraSticJNI.releaseSystem();
+                }
+                if (relay != null) relay.interrupt();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (exitRequested || result) finish();
+                    else showError("Không mở được ROM bằng DraStic.");
+                });
+            }, "legend-embedded-emulation").start();
+        } catch (IOException | LinkageError failure) {
+            Log.e("EmbeddedDraStic", "Startup failed", failure);
+            showError(failure.getLocalizedMessage());
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (surface != null) surface.post(this::updatePresentationRate);
+    }
+
+    private void enableEdgeToEdge() {
+        if (Build.VERSION.SDK_INT < 28) return;
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(params);
+    }
+
+    private void copyAsset(File root, String asset, String name) throws IOException {
+        File target = new File(root, name);
+        if (target.isFile()) return;
+        try (InputStream input = getAssets().open("drastic-system/" + asset); FileOutputStream output = new FileOutputStream(target)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
+    }
+
+    @Override protected void onPause() {
+        if (inputManager != null) inputManager.unregisterInputDeviceListener(this);
+        if (running) {
+            pad = 0;
+            hat = 0;
+            if (screens != null) screens.clearControls();
+            DraSticJNI.pauseSystem(1);
+        }
+        if (surface != null) surface.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (surface != null) surface.onResume();
+        if (inputManager != null && screens != null) {
+            inputManager.registerInputDeviceListener(this, null);
+            refreshController();
+        }
+        if (running) DraSticJNI.pauseSystem(0);
+    }
+
+    @Override public void onInputDeviceAdded(int deviceId) { refreshController(); }
+
+    @Override public void onInputDeviceRemoved(int deviceId) { refreshController(); }
+
+    @Override public void onInputDeviceChanged(int deviceId) { refreshController(); }
+
+    private void refreshController() {
+        if (inputManager == null || screens == null) return;
+        pad = 0;
+        hat = 0;
+        applyInput();
+        boolean connected = false;
+        for (int id : inputManager.getInputDeviceIds()) {
+            InputDevice device = inputManager.getInputDevice(id);
+            if (device != null && !device.isVirtual() && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
+                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
+                connected = true;
+                break;
+            }
+        }
+        screens.setControllerConnected(connected);
+    }
+
+    @Override protected void onDestroy() {
+        if (running) DraSticJNI.quitSystem();
+        if (relay != null) relay.interrupt();
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        if (!running) { finish(); return; }
+        if (exitRequested) return;
+        showGameMenu();
+    }
+
+    private void confirmExit() {
+        new AlertDialog.Builder(this).setTitle("Thoát game?")
+                .setMessage("Nhớ lưu tiến trình trong game trước khi thoát.")
+                .setNegativeButton("Chơi tiếp", null).setPositiveButton("Thoát", (dialog, button) -> {
+                    exitRequested = true;
+                    DraSticJNI.quitSystem();
+                }).show();
+    }
+
+    private void showGameMenu() {
+        new AlertDialog.Builder(this).setTitle("Menu")
+                .setItems(new String[]{"Giao diện", useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
+                        "Thoát về launcher"}, (dialog, choice) -> {
+                    if (choice == 0) chooseShellColor();
+                    else if (choice == 1) chooseDirectionControl();
+                    else confirmExit();
+                }).show();
+    }
+
+    private void chooseDirectionControl() {
+        new AlertDialog.Builder(this).setTitle("Điều khiển di chuyển")
+                .setSingleChoiceItems(new String[]{"Mũi tên", "Joystick"}, useJoystick ? 1 : 0, (dialog, choice) -> {
+                    useJoystick = choice == 1;
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("virtual_joystick", useJoystick).apply();
+                    screens.clearControls();
+                    dialog.dismiss();
+                }).setNegativeButton("Đóng", null).show();
+    }
+
+    private void chooseShellColor() {
+        ShellColor[] colors = ShellColor.values();
+        ArrayAdapter<ShellColor> choices = new ArrayAdapter<ShellColor>(this, android.R.layout.simple_list_item_1, colors) {
+            @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, recycled, parent);
+                ShellColor color = colors[position];
+                row.setText(color.label + (color == shellColor ? "  ✓" : ""));
+                GradientDrawable swatch = new GradientDrawable();
+                swatch.setShape(GradientDrawable.OVAL);
+                swatch.setColor(color.base);
+                int size = Math.round(22 * getResources().getDisplayMetrics().density);
+                swatch.setBounds(0, 0, size, size);
+                row.setCompoundDrawablePadding(size / 2);
+                row.setCompoundDrawablesRelative(swatch, null, null, null);
+                return row;
+            }
+        };
+        new AlertDialog.Builder(this).setTitle("Giao diện").setAdapter(choices, (dialog, position) -> {
+            shellColor = colors[position];
+            getPreferences(MODE_PRIVATE).edit().putString("shell_color", shellColor.name()).apply();
+            screens.updatePalette();
+        }).setNegativeButton("Đóng", null).show();
+    }
+
+    private void showError(String message) {
+        new AlertDialog.Builder(this).setTitle("DraStic").setMessage(message)
+                .setPositiveButton("Đóng", (dialog, button) -> finish()).setOnCancelListener(dialog -> finish()).show();
+    }
+
+    private void toggleFastForward() {
+        synchronized (frames) {
+            if (!running) return;
+            config ^= FAST_FORWARD;
+            DraSticJNI.applyConfig(config);
+        }
+        updatePresentationRate();
+        if (screens != null) screens.invalidate();
+        if (screens != null) screens.announceForAccessibility((config & FAST_FORWARD) != 0
+                ? "Đã bật tăng tốc" : "Đã tắt tăng tốc");
+    }
+
+    private void updatePresentationRate() {
+        if (screens == null || surface == null || screens.getDisplay() == null) return;
+        // Use a whole number of emulated frames per display refresh at 2× and 3×.
+        float requested = doubleSpeed && (config & FAST_FORWARD) != 0 ? 120f : 60f;
+        float supported = 0f;
+        for (android.view.Display.Mode mode : screens.getDisplay().getSupportedModes()) {
+            float rate = mode.getRefreshRate();
+            if (Math.abs(rate - requested) < 1f) {
+                supported = rate;
+                break;
+            }
+        }
+        if (supported == 0f && requested == 120f) supported = 60f;
+        if (Build.VERSION.SDK_INT >= 35) {
+            surface.setRequestedFrameRate(supported);
+        } else {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            if (params.preferredRefreshRate != supported) {
+                params.preferredRefreshRate = supported;
+                getWindow().setAttributes(params);
+            }
+        }
+    }
+
+    private void applyInput() {
+        int keys = (pad | hat | virtualPad) & 0x0fff;
+        int nativePad = virtualPad & TOUCH;
+        for (; keys != 0; keys &= keys - 1) {
+            nativePad |= 1 << NATIVE_BITS[Integer.numberOfTrailingZeros(keys)];
+        }
+        // The third argument marks turbo buttons. Regular inputs stay down until released.
+        synchronized (frames) {
+            if (running) DraSticJNI.updateInput(nativePad, touch, 0);
+        }
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getAction() == MotionEvent.ACTION_MOVE) {
+            float x = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            hat = directions(x, y, 0.5f);
+            if (hat == 0) hat = directions(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y), 0.45f);
+            applyInput();
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private static int directions(float x, float y, float deadZone) {
+        int horizontal = x < -deadZone ? 1 << 5 : x > deadZone ? 1 << 4 : 0;
+        int vertical = y < -deadZone ? 1 << 6 : y > deadZone ? 1 << 7 : 0;
+        return horizontal | vertical;
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int bit;
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_UP: bit = 6; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: bit = 7; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: bit = 5; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: bit = 4; break;
+            case KeyEvent.KEYCODE_BUTTON_A: bit = 0; break;
+            case KeyEvent.KEYCODE_BUTTON_B: bit = 1; break;
+            case KeyEvent.KEYCODE_BUTTON_X: bit = 10; break;
+            case KeyEvent.KEYCODE_BUTTON_Y: bit = 11; break;
+            case KeyEvent.KEYCODE_BUTTON_L1: bit = 9; break;
+            case KeyEvent.KEYCODE_BUTTON_R1: bit = 8; break;
+            case KeyEvent.KEYCODE_BUTTON_START: bit = 3; break;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: bit = 2; break;
+            case KeyEvent.KEYCODE_BUTTON_L2:
+                if (event.getAction() == KeyEvent.ACTION_UP) toggleFastForward();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_R2:
+            case KeyEvent.KEYCODE_BUTTON_MODE:
+                if (event.getAction() == KeyEvent.ACTION_UP && running && !exitRequested) showGameMenu();
+                return true;
+            default: return super.dispatchKeyEvent(event);
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN) pad |= 1 << bit;
+        else if (event.getAction() == KeyEvent.ACTION_UP) pad &= ~(1 << bit);
+        applyInput();
+        return true;
+    }
+
+    private final class Screens extends View {
+        private static final int INK = 0xff09082b;
+        private static final int TEXT = 0xffeeedf9;
+        private static final int MATTE = 0xff24252a;
+        private static final float FACE_SPACING = 1.12f;
+        private static final float OVERLAY_FACE_HIT_RADIUS = 0.94f;
+        private final Rect upperScreen = new Rect();
+        private final Rect lowerScreen = new Rect();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF[] buttons = new RectF[16];
+        private final int[] captured = new int[32];
+        private final RectF directionPad = new RectF();
+        private final RectF bezel = new RectF();
+        private final Rect artworkCrop = new Rect();
+        private final RectF artworkBounds = new RectF();
+        private final Paint artworkPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Path cross = new Path();
+        private final Path icon = new Path();
+        private Shader shell;
+        private Bitmap kyuremArtwork;
+        private Insets safeArea = Insets.NONE;
+        private CornerPathEffect crossCorners;
+        private int heldActions;
+        private int hovered = -1;
+        private int hoveredDirections;
+        private float unit;
+        private float faceUnit;
+        private int stylusId = -1;
+        private float stickX;
+        private float stickY;
+        private boolean controllerConnected;
+        private boolean overlayControls;
+
+        Screens() {
+            super(DraSticEmbeddedActivity.this);
+            Arrays.fill(captured, -1);
+            for (int i = 0; i < buttons.length; i++) buttons[i] = new RectF();
+            paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            setContentDescription("Hai màn hình Nintendo DS và bộ điều khiển cảm ứng");
+        }
+
+        @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+            super.onSizeChanged(w, h, oldWidth, oldHeight);
+            layoutControls(w, h);
+        }
+
+        void setControllerConnected(boolean connected) {
+            if (controllerConnected == connected) return;
+            controllerConnected = connected;
+            layoutControls(getWidth(), getHeight());
+        }
+
+        void setSafeArea(Insets insets) {
+            if (safeArea.equals(insets)) return;
+            safeArea = insets;
+            layoutControls(getWidth(), getHeight());
+        }
+
+        private void layoutControls(int w, int h) {
+            boolean landscape = w > h;
+            if (!landscape) {
+                w -= safeArea.left + safeArea.right;
+                h -= safeArea.top + safeArea.bottom;
+            }
+            if (w <= 0 || h <= 0) return;
+            clearControls();
+            overlayControls = landscape;
+            int gap = Math.max(2, Math.round(Math.min(w, h) * 0.009f));
+            if (landscape) {
+                unit = Math.min(w * 0.069f, h * 0.104f);
+                layoutLandscapeScreens(w, h, gap);
+            } else {
+                int upperWidth = Math.min(w, h * 72 / 100);
+                int upperLeft = (w - upperWidth) / 2;
+                int upperHeight = upperWidth * 3 / 4;
+                upperScreen.set(upperLeft, 0, upperLeft + upperWidth, upperHeight);
+                int lowerHeight = controllerConnected ? Math.min(w * 3 / 4, h - upperHeight)
+                        : Math.min(w * 56 / 100, (h - upperHeight) * 41 / 100);
+                int lowerWidth = lowerHeight * 4 / 3;
+                int left = (w - lowerWidth) / 2;
+                lowerScreen.set(left, upperHeight, left + lowerWidth, upperHeight + lowerHeight);
+            }
+
+            float top = lowerScreen.bottom;
+            float space = h - top;
+            if (!landscape) unit = Math.min(w * 0.105f, space * 0.248f);
+            if (controllerConnected) {
+                applySafeAreaToLayout();
+                return;
+            }
+            float center = landscape ? h * 0.74f : top + space * 0.57f;
+            float leftPad = landscape ? upperScreen.left + unit * 1.75f : w * 0.24f;
+            float rightPad = landscape ? (lowerScreen.left + w - safeArea.right) * 0.5f : w - leftPad;
+            directionPad.set(leftPad - unit * 1.6f, center - unit * 1.6f, leftPad + unit * 1.6f, center + unit * 1.6f);
+            makeCross(leftPad, center);
+            for (int key = 4; key <= 7; key++) {
+                float dx = key == 4 ? unit : key == 5 ? -unit : 0;
+                float dy = key == 6 ? -unit : key == 7 ? unit : 0;
+                place(key, leftPad + dx, center + dy, unit * 0.58f, unit * 0.58f);
+            }
+            float faceCenter = center;
+            faceUnit = unit;
+            if (landscape) {
+                float controlTop = lowerScreen.bottom + gap;
+                float controlBottom = h - Math.max(gap, safeArea.bottom);
+                faceCenter = (controlTop + controlBottom) / 2;
+                float fullDiameter = 2 * (FACE_SPACING + OVERLAY_FACE_HIT_RADIUS);
+                float centerWidth = (w - safeArea.right - lowerScreen.left) * 0.54f;
+                faceUnit = Math.min(unit, Math.min(centerWidth, controlBottom - controlTop) / fullDiameter);
+            }
+            float face = faceUnit * FACE_SPACING;
+            float radius = faceUnit * 0.61f;
+            place(0, rightPad + face, faceCenter, radius, radius);
+            place(1, rightPad, faceCenter + face, radius, radius);
+            place(10, rightPad, faceCenter - face, radius, radius);
+            place(11, rightPad - face, faceCenter, radius, radius);
+            if (landscape) {
+                layoutLandscapeActions(w, h, gap);
+            } else {
+                float inside = lowerScreen.left - Math.max(4, w * 0.024f);
+                float side = inside / 2;
+                float shoulderHeight = Math.min(unit * 0.84f, lowerScreen.height() * 0.37f);
+                float shoulderY = lowerScreen.bottom - shoulderHeight - unit * 0.12f;
+                place(9, side, shoulderY, side, shoulderHeight);
+                place(8, w - side, shoulderY, side, shoulderHeight);
+                float row = top + space * 0.091f;
+                float rowHeight = Math.min(unit * 0.35f, space * 0.066f);
+                float utility = top + space * 0.922f;
+                place(2, w * 0.40f, utility, unit * 0.87f, unit * 0.31f);
+                place(3, w * 0.60f, utility, unit * 0.87f, unit * 0.31f);
+                float toolHalf = Math.min(w * 0.096f, unit);
+                place(SPEED_BUTTON, w * 0.392f, row, toolHalf, rowHeight);
+                place(MENU_BUTTON, w * 0.608f, row, toolHalf, rowHeight);
+            }
+            crossCorners = new CornerPathEffect(unit * 0.13f);
+            applySafeAreaToLayout();
+        }
+
+        private void applySafeAreaToLayout() {
+            if (overlayControls) {
+                if (!controllerConnected) keepLandscapeControlsClear();
+            } else {
+                int x = safeArea.left;
+                int y = safeArea.top;
+                upperScreen.offset(x, y);
+                lowerScreen.offset(x, y);
+                if (!controllerConnected) {
+                    for (RectF button : buttons) if (!button.isEmpty()) button.offset(x, y);
+                    directionPad.offset(x, y);
+                    cross.offset(x, y);
+                }
+            }
+            video.setScreens(upperScreen, lowerScreen);
+            updatePalette();
+        }
+
+        private void keepLandscapeControlsClear() {
+            float dx = safeOffset(directionPad.left, directionPad.right, safeArea.left, getWidth() - safeArea.right);
+            float dy = safeOffset(directionPad.top, directionPad.bottom, safeArea.top, getHeight() - safeArea.bottom);
+            directionPad.offset(dx, dy);
+            cross.offset(dx, dy);
+            for (int key = 4; key <= 7; key++) buttons[key].offset(dx, dy);
+        }
+
+        private float safeOffset(float start, float end, float safeStart, float safeEnd) {
+            return start < safeStart ? safeStart - start : Math.min(0, safeEnd - end);
+        }
+
+        private void layoutLandscapeScreens(int width, int height, int gap) {
+            int usableWidth = width - gap;
+            if (controllerConnected) {
+                int screenHeight = Math.min(height, usableWidth * 3 / 8);
+                int screenWidth = screenHeight * 4 / 3;
+                int left = (usableWidth - 2 * screenWidth) / 2;
+                int top = (height - screenHeight) / 2;
+                upperScreen.set(left, top, left + screenWidth, top + screenHeight);
+                lowerScreen.set(left + screenWidth + gap, top, left + 2 * screenWidth + gap, top + screenHeight);
+                return;
+            }
+            int mainHeight = Math.min(height, Math.round(usableWidth * 0.63f) * 3 / 4);
+            int mainWidth = mainHeight * 4 / 3;
+            int maxTouchHeight = height - Math.round(3 * unit) - 2 * gap;
+            int columnWidth = usableWidth - mainWidth;
+            int touchWidth = Math.min(columnWidth, maxTouchHeight * 4 / 3);
+            int touchHeight = Math.round(touchWidth * 3 / 4f);
+            int mainTop = (height - mainHeight) / 2;
+            upperScreen.set(0, mainTop, mainWidth, mainTop + mainHeight);
+            int touchLeft = upperScreen.right + gap;
+            lowerScreen.set(touchLeft, 0, touchLeft + touchWidth, touchHeight);
+        }
+
+        private void layoutLandscapeActions(int width, int height, int gap) {
+            float top = lowerScreen.bottom + gap;
+            float space = height - Math.max(gap, safeArea.bottom) - top;
+            float column = width - safeArea.right - lowerScreen.left;
+            float left = lowerScreen.left + column * 0.12f;
+            float right = width - safeArea.right - column * 0.12f;
+            float halfWidth = column * 0.097f;
+            float halfHeight = Math.min(unit * 0.35f, space * 0.12f);
+            place(9, left, top + space * 0.20f, halfWidth, halfHeight);
+            place(8, right, top + space * 0.20f, halfWidth, halfHeight);
+            place(2, left, top + space * 0.50f, halfWidth, halfHeight);
+            place(3, right, top + space * 0.50f, halfWidth, halfHeight);
+            place(SPEED_BUTTON, left, top + space * 0.80f, halfWidth, halfHeight);
+            place(MENU_BUTTON, right, top + space * 0.80f, halfWidth, halfHeight);
+        }
+
+        private void updatePalette() {
+            int base = shellColor.base;
+            int rim = mix(base, Color.BLACK, 0.19f);
+            boolean light = Color.luminance(base) > 0.32f;
+            int highlight = mix(base, Color.WHITE, light ? 0.06f : 0.11f);
+            shell = new LinearGradient(0, 0, getWidth() * 0.22f, Math.max(1, getHeight()),
+                    new int[]{rim, base, highlight, rim}, new float[]{0, 0.34f, 0.78f, 1}, Shader.TileMode.CLAMP);
+            if (shellColor == ShellColor.KYUREM) layoutKyuremArtwork();
+            invalidate();
+        }
+
+        private void layoutKyuremArtwork() {
+            if (kyuremArtwork == null) {
+                kyuremArtwork = BitmapFactory.decodeResource(getResources(), R.drawable.wallpaper_portrait);
+            }
+            if (kyuremArtwork == null) return;
+            int width = getWidth();
+            int height = getHeight();
+            artworkBounds.set(overlayControls ? lowerScreen.left : 0,
+                    lowerScreen.bottom - height * 0.08f, width, height);
+            if (artworkBounds.isEmpty()) return;
+            int imageWidth = kyuremArtwork.getWidth();
+            int imageHeight = kyuremArtwork.getHeight();
+            float scale = Math.max(artworkBounds.width() / imageWidth, artworkBounds.height() / imageHeight);
+            int cropWidth = Math.min(imageWidth, Math.round(artworkBounds.width() / scale));
+            int cropHeight = Math.min(imageHeight, Math.round(artworkBounds.height() / scale));
+            int x = (imageWidth - cropWidth) / 2;
+            int y = (imageHeight - cropHeight) / 4;
+            artworkCrop.set(x, y, x + cropWidth, y + cropHeight);
+        }
+
+        private int mix(int a, int b, float f) {
+            return Color.rgb(Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * f),
+                    Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * f),
+                    Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f));
+        }
+
+        private int textOn(int background) {
+            return Color.luminance(background) > 0.19f ? INK : TEXT;
+        }
+
+        private void makeCross(float x, float y) {
+            float arm = unit * 1.6f;
+            float neck = unit * 0.55f;
+            cross.reset();
+            cross.moveTo(x - neck, y - arm);
+            cross.lineTo(x + neck, y - arm);
+            cross.lineTo(x + neck, y - neck);
+            cross.lineTo(x + arm, y - neck);
+            cross.lineTo(x + arm, y + neck);
+            cross.lineTo(x + neck, y + neck);
+            cross.lineTo(x + neck, y + arm);
+            cross.lineTo(x - neck, y + arm);
+            cross.lineTo(x - neck, y + neck);
+            cross.lineTo(x - arm, y + neck);
+            cross.lineTo(x - arm, y - neck);
+            cross.lineTo(x - neck, y - neck);
+            cross.close();
+        }
+
+        private void place(int key, float x, float y, float halfWidth, float halfHeight) {
+            buttons[key].set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.save();
+            if (Build.VERSION.SDK_INT >= 26) {
+                canvas.clipOutRect(upperScreen);
+                canvas.clipOutRect(lowerScreen);
+            } else {
+                canvas.clipRect(upperScreen, Region.Op.DIFFERENCE);
+                canvas.clipRect(lowerScreen, Region.Op.DIFFERENCE);
+            }
+            paint.setShader(shell);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+            paint.setShader(null);
+            if (shellColor == ShellColor.KYUREM && kyuremArtwork != null && !artworkBounds.isEmpty()) {
+                canvas.drawBitmap(kyuremArtwork, artworkCrop, artworkBounds, artworkPaint);
+                paint.setColor(0x7308101b);
+                canvas.drawRect(artworkBounds, paint);
+            }
+            drawBezel(canvas, upperScreen);
+            drawBezel(canvas, lowerScreen);
+            canvas.restore();
+            if (controllerConnected) return;
+            paint.setTextAlign(Paint.Align.CENTER);
+            drawButton(canvas, 0, LABELS[0], pressed(0), true);
+            drawButton(canvas, 1, LABELS[1], pressed(1), true);
+            drawButton(canvas, 10, LABELS[10], pressed(10), true);
+            drawButton(canvas, 11, LABELS[11], pressed(11), true);
+            if (useJoystick) drawJoystick(canvas);
+            else drawDirections(canvas);
+            drawButton(canvas, 2, LABELS[2], pressed(2), false);
+            drawButton(canvas, 3, LABELS[3], pressed(3), false);
+            drawButton(canvas, 8, LABELS[8], pressed(8), false);
+            drawButton(canvas, 9, LABELS[9], pressed(9), false);
+            drawButton(canvas, SPEED_BUTTON, null, pressed(SPEED_BUTTON), false);
+            drawButton(canvas, MENU_BUTTON, null, pressed(MENU_BUTTON), false);
+        }
+
+        private boolean pressed(int key) {
+            return ((virtualPad | pad | hat | heldActions) & (1 << key)) != 0;
+        }
+
+        private void drawBezel(Canvas canvas, Rect screen) {
+            float trim = Math.max(2, unit * 0.072f);
+            bezel.set(screen);
+            bezel.inset(-trim, -trim);
+            if (screen == lowerScreen && lowerScreen.top == upperScreen.bottom) bezel.top = lowerScreen.top;
+            paint.setColor(INK);
+            canvas.drawRoundRect(bezel, trim, trim, paint);
+        }
+
+        private void drawDirections(Canvas canvas) {
+            paint.setPathEffect(crossCorners);
+            paint.setColor(MATTE);
+            if (overlayControls) paint.setAlpha(76);
+            applyKeyShadow(overlayControls);
+            canvas.drawPath(cross, paint);
+            paint.clearShadowLayer();
+            paint.setPathEffect(null);
+            for (int key = 4; key <= 7; key++) {
+                RectF direction = buttons[key];
+                float x = direction.centerX();
+                float y = direction.centerY();
+                float line = unit * 0.24f;
+                boolean active = pressed(key) || (hoveredDirections & (1 << key)) != 0;
+                if (active) {
+                    canvas.save();
+                    canvas.clipPath(cross);
+                    paint.setColor(shellColor.accent);
+                    if (overlayControls) paint.setAlpha(140);
+                    canvas.drawRect(direction, paint);
+                    canvas.restore();
+                }
+                paint.setColor(active ? textOn(shellColor.accent) : TEXT);
+                if (overlayControls && !active) paint.setAlpha(176);
+                paint.setStrokeWidth(unit * 0.062f);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                if (key <= 5) canvas.drawLine(x - line, y, x + line, y, paint);
+                else canvas.drawLine(x, y - line, x, y + line, paint);
+            }
+        }
+
+        private void drawJoystick(Canvas canvas) {
+            float x = directionPad.centerX();
+            float y = directionPad.centerY();
+            paint.setColor(MATTE);
+            if (overlayControls) paint.setAlpha(76);
+            applyKeyShadow(overlayControls);
+            canvas.drawCircle(x, y, unit * 1.44f, paint);
+            paint.clearShadowLayer();
+            boolean moved = (virtualPad & 0xf0) != 0;
+            paint.setColor(moved ? shellColor.accent : TEXT);
+            if (overlayControls) paint.setAlpha(moved ? 140 : 85);
+            canvas.drawCircle(x + stickX, y + stickY, unit * 0.72f, paint);
+        }
+
+        private void drawButton(Canvas canvas, int id, String label, boolean active, boolean round) {
+            RectF bounds = buttons[id];
+            float radius = bounds.height() * (round ? 0.5f : 0.34f);
+            boolean highlighted = active || hovered == id;
+            boolean translucent = overlayControls && round;
+            paint.setColor(highlighted ? shellColor.accent : MATTE);
+            if (translucent) paint.setAlpha(highlighted ? 140 : 76);
+            applyKeyShadow(translucent);
+            drawCap(canvas, id, bounds, radius);
+            paint.clearShadowLayer();
+            paint.setColor(highlighted ? textOn(shellColor.accent) : TEXT);
+            if (translucent && !highlighted) paint.setAlpha(176);
+            if (label == null) {
+                drawUtilitySymbol(canvas, id, bounds, highlighted);
+                return;
+            }
+            paint.setTextSize(Math.min(bounds.height() * 0.49f, bounds.width() / (label.length() * 0.64f)));
+            canvas.drawText(label, bounds.centerX(), bounds.centerY()
+                    - (paint.ascent() + paint.descent()) / 2, paint);
+        }
+
+        private void applyKeyShadow(boolean translucent) {
+            paint.setShadowLayer(unit * 0.11f, 0, 0, translucent ? 0x44000000 : 0xaa000000);
+        }
+
+        private final float[] shoulderRadii = new float[8];
+
+        private void drawCap(Canvas canvas, int id, RectF bounds, float radius) {
+            if (overlayControls || (id != 8 && id != 9)) {
+                canvas.drawRoundRect(bounds, radius, radius, paint);
+                return;
+            }
+            Arrays.fill(shoulderRadii, 0);
+            if (id == 9) Arrays.fill(shoulderRadii, 2, 6, radius);
+            else {
+                Arrays.fill(shoulderRadii, 0, 2, radius);
+                Arrays.fill(shoulderRadii, 6, 8, radius);
+            }
+            icon.reset();
+            icon.addRoundRect(bounds, shoulderRadii, Path.Direction.CW);
+            canvas.drawPath(icon, paint);
+        }
+
+        private void drawUtilitySymbol(Canvas canvas, int id, RectF face, boolean highlighted) {
+            float x = face.centerX();
+            float y = face.centerY();
+            float size = face.height() * 0.20f;
+            if (id == SPEED_BUTTON) {
+                if (!highlighted && (config & FAST_FORWARD) != 0) {
+                    int accent = shellColor.accent;
+                    paint.setColor(Color.luminance(accent) < 0.19f ? mix(accent, Color.WHITE, 0.47f) : accent);
+                }
+                icon.reset();
+                for (int arrow = -1; arrow <= 0; arrow++) {
+                    float left = x + arrow * size * 1.10f - size * 0.12f;
+                    icon.moveTo(left, y - size);
+                    icon.lineTo(left + size, y);
+                    icon.lineTo(left, y + size);
+                    icon.close();
+                }
+                canvas.drawPath(icon, paint);
+            } else {
+                paint.setStrokeWidth(face.height() * 0.072f);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                for (int line = -1; line <= 1; line++) {
+                    float lineY = y + line * size * 0.83f;
+                    canvas.drawLine(x - size * 1.15f, lineY, x + size * 1.15f, lineY, paint);
+                }
+            }
+        }
+
+        void clearControls() {
+            Arrays.fill(captured, -1);
+            stylusId = -1;
+            virtualPad = 0;
+            touch = 0;
+            heldActions = 0;
+            hovered = -1;
+            hoveredDirections = 0;
+            stickX = 0;
+            stickY = 0;
+            applyInput();
+            invalidate();
+        }
+
+        @Override public boolean onHoverEvent(MotionEvent event) {
+            hovered = -1;
+            hoveredDirections = 0;
+            if (event.getActionMasked() != MotionEvent.ACTION_HOVER_EXIT) {
+                float x = event.getX();
+                float y = event.getY();
+                hovered = hitControl(x, y);
+                if (hovered == DIRECTION_PAD) hoveredDirections = dpadInput(x, y);
+            }
+            invalidate();
+            return true;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!running) return true;
+            int action = event.getActionMasked();
+            int changed = event.getActionIndex();
+            if (action == MotionEvent.ACTION_CANCEL) {
+                clearControls();
+                return true;
+            }
+            int id = event.getPointerId(changed);
+            float x = event.getX(changed);
+            float y = event.getY(changed);
+            boolean down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
+            boolean up = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP;
+            if (down) captured[id] = capture(id, x, y);
+
+            int released = up ? captured[id] : -1;
+            if (up) {
+                captured[id] = -1;
+                if (id == stylusId) stylusId = -1;
+            }
+            virtualPad = 0;
+            touch = 0;
+            heldActions = 0;
+            stickX = 0;
+            stickY = 0;
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                int pointer = event.getPointerId(i);
+                int control = captured[pointer];
+                float px = event.getX(i);
+                float py = event.getY(i);
+                if (control == STYLUS) {
+                    int sx = clamp((int) ((px - lowerScreen.left) * 256 / lowerScreen.width()), 255);
+                    int sy = clamp((int) ((py - lowerScreen.top) * 192 / lowerScreen.height()), 191);
+                    virtualPad |= TOUCH;
+                    touch = (sx << 16) | sy;
+                } else if (control == DIRECTION_PAD) {
+                    if (useJoystick) moveStick(px, py);
+                    virtualPad |= dpadInput(px, py);
+                } else if (control >= 0 && control < STYLUS) {
+                    virtualPad |= 1 << control;
+                } else if (control >= SPEED_BUTTON && buttons[control].contains(px, py)) {
+                    heldActions |= 1 << control;
+                }
+            }
+            applyInput();
+            invalidate();
+            if (released == SPEED_BUTTON && buttons[released].contains(x, y)) toggleFastForward();
+            if (released == MENU_BUTTON && buttons[released].contains(x, y)) onBackPressed();
+            return true;
+        }
+
+        private int capture(int id, float x, float y) {
+            int control = hitControl(x, y);
+            if (control != -1) return control;
+            if (lowerScreen.contains((int) x, (int) y)) {
+                if (stylusId != -1) return -1;
+                stylusId = id;
+                return STYLUS;
+            }
+            return -1;
+        }
+
+        private int hitControl(float x, float y) {
+            if (controllerConnected) return -1;
+            for (int key = 0; key < buttons.length; key++) {
+                if (key == 0 || key == 1 || (key >= 4 && key <= 7) || key == 10 || key == 11) continue;
+                if (buttons[key].contains(x, y)) return key;
+            }
+            // Use the closest face button for touches near its edge. The narrow area
+            // between buttons must never fall through to the virtual DS stylus.
+            float limit = faceUnit * (overlayControls ? OVERLAY_FACE_HIT_RADIUS : 0.69f);
+            float bestDistance = limit * limit;
+            int closest = -1;
+            for (int key : FACE_KEYS) {
+                RectF button = buttons[key];
+                float dx = x - button.centerX();
+                float dy = y - button.centerY();
+                float distance = dx * dx + dy * dy;
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    closest = key;
+                }
+            }
+            if (closest >= 0) return closest;
+            if (overlayControls) {
+                float centerX = buttons[10].centerX();
+                float centerY = buttons[0].centerY();
+                if (Math.abs(x - centerX) + Math.abs(y - centerY) < faceUnit * 1.23f) return OVERLAY_GAP;
+            }
+            if (useJoystick) return Math.hypot(x - directionPad.centerX(), y - directionPad.centerY()) <= unit * 1.6f
+                    ? DIRECTION_PAD : -1;
+            boolean onCross = directionPad.contains(x, y) && (Math.abs(x - directionPad.centerX()) <= unit * 0.65f
+                    || Math.abs(y - directionPad.centerY()) <= unit * 0.65f);
+            return onCross ? DIRECTION_PAD : -1;
+        }
+
+        private int dpadInput(float x, float y) {
+            return directions(x - directionPad.centerX(), y - directionPad.centerY(), directionPad.width() * 0.14f);
+        }
+
+        private void moveStick(float x, float y) {
+            float dx = x - directionPad.centerX();
+            float dy = y - directionPad.centerY();
+            float scale = unit * 0.73f / Math.max(unit * 0.73f, (float) Math.hypot(dx, dy));
+            stickX = dx * scale;
+            stickY = dy * scale;
+        }
+
+        private int clamp(int value, int max) {
+            return Math.max(0, Math.min(value, max));
+        }
+    }
+}

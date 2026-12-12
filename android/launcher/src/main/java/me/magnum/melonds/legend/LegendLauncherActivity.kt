@@ -1,0 +1,1023 @@
+package me.magnum.melonds.legend
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import me.magnum.melonds.R
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.math.min
+
+class LegendLauncherActivity : AppCompatActivity() {
+    private lateinit var btnPlay: Button
+    private lateinit var btnUpdate: Button
+    private lateinit var btnSettings: Button
+    private lateinit var tvRomVersion: TextView
+    private lateinit var tvSaveStatus: TextView
+
+    // Overlays
+    private lateinit var modalBackdrop: FrameLayout
+    private lateinit var cardMissingRom: LinearLayout
+    private lateinit var cardSettings: LinearLayout
+    private lateinit var cardDownload: LinearLayout
+    private lateinit var cardConfirm: LinearLayout
+
+    // Missing ROM modal views
+    private lateinit var btnMissingCloseX: TextView
+    private lateinit var btnMissingDownload: Button
+    private lateinit var btnMissingPickFile: Button
+    private lateinit var btnMissingOpenFolder: Button
+    private lateinit var btnMissingClose: Button
+
+    // Settings modal views
+    private lateinit var btnSettingsCloseX: TextView
+    private lateinit var tvSettingsSubtitle: TextView
+    private lateinit var btnSetFfSpeed: Button
+    private lateinit var btnSetAutoFf: Button
+    private lateinit var btnSetOpenFolder: Button
+    private lateinit var btnSetSyncSave: Button
+    private lateinit var btnSetPickSave: Button
+    private lateinit var btnSetExportSave: Button
+    private lateinit var btnSetRedownload: Button
+
+    // Download modal views
+    private lateinit var tvDlTitle: TextView
+    private lateinit var pbDownload: ProgressBar
+    private lateinit var tvDlStats: TextView
+    private lateinit var btnDlCancel: Button
+
+    // Confirm / Alert modal views
+    private lateinit var tvConfirmTitle: TextView
+    private lateinit var tvConfirmBody: TextView
+    private lateinit var btnConfirmPrimary: Button
+    private lateinit var btnConfirmSecondary: Button
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val dlCancelled = AtomicBoolean(false)
+    private var isOverlayOpen = false
+    private var isDownloadActive = false
+    private var lastDlTitle = "ĐANG TẢI ROM..."
+    private var lastDlProgress = 0
+    private var lastDlStats = "Đang kết nối đến máy chủ cập nhật..."
+    private var hasCheckedStartupUpdate = false
+    private var currentVersion = ""
+    private var currentRomFileName = ""
+
+    private data class SaveInfo(val name: String, val sizeKb: Long)
+    private var currentSaveInfo: SaveInfo? = null
+
+    private val baseDir: File by lazy {
+        getExternalFilesDir(null) ?: filesDir
+    }
+    private val romDir: File by lazy { File(baseDir, "rom") }
+    private val backupDir: File by lazy { File(baseDir, "backups") }
+    private val versionFile: File by lazy { File(baseDir, "version.json") }
+
+    // Legacy folder used by prior versions if readable
+    private val legacyDownloadsBase: File by lazy {
+        File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "PokemonLegendBlack2"
+        )
+    }
+
+    private val pickRomLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importRomFromUri(uri)
+        }
+
+    private val pickSaveLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importSaveFromUri(uri)
+        }
+
+    private val exportSaveLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) exportSaveToUri(uri)
+        }
+
+    private val launcherUpdates = LauncherUpdates(this)
+    private val drastic by lazy { DraSticSession(this) }
+    private val drasticBusy = AtomicBoolean(false)
+    private val launchDrastic = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (drastic.hasPendingSave()) {
+            runDrasticWork({ drastic.syncSave(romDir, backupDir) }, { backupActiveSaveSilent() })
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isOverlayOpen) {
+                    if (isDownloadActive) return
+                    closeOverlay()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        setContentView(R.layout.activity_legend_launcher)
+        bindViews()
+        applyWindowInsets()
+        applyResponsiveModalWidths()
+        initEnvironment()
+        loadLocalVersion()
+
+        setupListeners()
+        refreshAllStatus()
+
+        mainHandler.postDelayed({
+            triggerStartupUpdateCheck()
+        }, 650L)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isOverlayOpen) {
+            refreshAllStatus()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val downloadWasActive = isDownloadActive
+        setContentView(R.layout.activity_legend_launcher)
+        bindViews()
+        applyWindowInsets()
+        applyResponsiveModalWidths()
+        setupListeners()
+        refreshAllStatus()
+
+        if (downloadWasActive) {
+            tvDlTitle.text = lastDlTitle
+            pbDownload.progress = lastDlProgress
+            tvDlStats.text = lastDlStats
+            btnDlCancel.setOnClickListener {
+                dlCancelled.set(true)
+                isDownloadActive = false
+                closeOverlay()
+            }
+            openModalCard(cardDownload)
+        } else {
+            closeOverlay()
+        }
+    }
+
+    private fun bindViews() {
+        btnPlay = findViewById(R.id.btnPlay)
+        btnUpdate = findViewById(R.id.btnUpdate)
+        btnSettings = findViewById(R.id.btnSettings)
+        tvRomVersion = findViewById(R.id.tvRomVersion)
+        tvSaveStatus = findViewById(R.id.tvSaveStatus)
+
+        modalBackdrop = findViewById(R.id.modalBackdrop)
+        cardMissingRom = findViewById(R.id.cardMissingRom)
+        cardSettings = findViewById(R.id.cardSettings)
+        cardDownload = findViewById(R.id.cardDownload)
+        cardConfirm = findViewById(R.id.cardConfirm)
+
+        btnMissingCloseX = findViewById(R.id.btnMissingCloseX)
+        btnMissingDownload = findViewById(R.id.btnMissingDownload)
+        btnMissingPickFile = findViewById(R.id.btnMissingPickFile)
+        btnMissingOpenFolder = findViewById(R.id.btnMissingOpenFolder)
+        btnMissingClose = findViewById(R.id.btnMissingClose)
+
+        btnSettingsCloseX = findViewById(R.id.btnSettingsCloseX)
+        tvSettingsSubtitle = findViewById(R.id.tvSettingsSubtitle)
+        btnSetFfSpeed = findViewById(R.id.btnSetFfSpeed)
+        btnSetAutoFf = findViewById(R.id.btnSetAutoFf)
+        btnSetOpenFolder = findViewById(R.id.btnSetOpenFolder)
+        btnSetSyncSave = findViewById(R.id.btnSetSyncSave)
+        btnSetPickSave = findViewById(R.id.btnSetPickSave)
+        btnSetExportSave = findViewById(R.id.btnSetExportSave)
+        btnSetRedownload = findViewById(R.id.btnSetRedownload)
+
+        tvDlTitle = findViewById(R.id.tvDlTitle)
+        pbDownload = findViewById(R.id.pbDownload)
+        tvDlStats = findViewById(R.id.tvDlStats)
+        btnDlCancel = findViewById(R.id.btnDlCancel)
+
+        tvConfirmTitle = findViewById(R.id.tvConfirmTitle)
+        tvConfirmBody = findViewById(R.id.tvConfirmBody)
+        btnConfirmPrimary = findViewById(R.id.btnConfirmPrimary)
+        btnConfirmSecondary = findViewById(R.id.btnConfirmSecondary)
+    }
+
+    private fun applyWindowInsets() {
+        val root = findViewById<View>(R.id.rootContainer)
+        val bottomForeground = findViewById<View>(R.id.bottomForeground)
+        val left = bottomForeground.paddingLeft
+        val top = bottomForeground.paddingTop
+        val right = bottomForeground.paddingRight
+        val bottom = bottomForeground.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.mandatorySystemGestures()
+            )
+            bottomForeground.setPadding(
+                left + safe.left,
+                top,
+                right + safe.right,
+                bottom + safe.bottom
+            )
+            modalBackdrop.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun applyResponsiveModalWidths() {
+        val dm = resources.displayMetrics
+        val maxCardPx = (460 * dm.density).toInt()
+        val marginPx = (40 * dm.density).toInt()
+        val targetWidth = min(dm.widthPixels - marginPx, maxCardPx)
+            .coerceAtLeast((280 * dm.density).toInt())
+
+        listOf(cardMissingRom, cardSettings, cardDownload, cardConfirm).forEach { card ->
+            val lp = card.layoutParams as FrameLayout.LayoutParams
+            lp.width = targetWidth
+            card.layoutParams = lp
+        }
+    }
+
+    private fun setupListeners() {
+        btnPlay.setOnClickListener { onClickPlay() }
+        btnUpdate.setOnClickListener {
+            if (!isDownloadActive) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Cập nhật")
+                    .setItems(arrayOf("ROM", "Launcher")) { _, which ->
+                        if (which == 0) checkAndUpdate() else launcherUpdates.check()
+                    }
+                    .show()
+            }
+        }
+        btnSettings.setOnClickListener { showSettingsOverlay() }
+
+        modalBackdrop.setOnClickListener {
+            if (!isDownloadActive) {
+                closeOverlay()
+            }
+        }
+
+        // Missing ROM overlay
+        btnMissingCloseX.setOnClickListener { closeOverlay() }
+        btnMissingClose.setOnClickListener { closeOverlay() }
+        btnMissingDownload.setOnClickListener { triggerFullDownload() }
+        btnMissingPickFile.setOnClickListener { pickRomLauncher.launch(arrayOf("*/*")) }
+        btnMissingOpenFolder.setOnClickListener { openGameFolder() }
+
+        // Settings overlay
+        btnSettingsCloseX.setOnClickListener { closeOverlay() }
+        btnSetFfSpeed.setOnClickListener { showSpeedDropdownMenu(it) }
+        btnSetAutoFf.setOnClickListener {
+            val next = !SpeedSettings.isAutoFastForwardEnabled(this)
+            SpeedSettings.setAutoFastForwardEnabled(this, next)
+            refreshSpeedControls()
+        }
+        btnSetOpenFolder.setOnClickListener { openGameFolder() }
+        btnSetSyncSave.setOnClickListener { afterDrasticSave { onClickSyncSave() } }
+        btnSetPickSave.setOnClickListener { afterDrasticSave { pickSaveLauncher.launch(arrayOf("*/*")) } }
+        btnSetExportSave.setOnClickListener { afterDrasticSave { onClickExportSave() } }
+        btnSetRedownload.setOnClickListener { triggerFullDownload() }
+    }
+
+    private fun initEnvironment() {
+        try {
+            listOf(baseDir, romDir, backupDir).forEach { dir ->
+                if (!dir.exists()) dir.mkdirs()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun extractVersionFromRomDir(): Pair<String, String>? {
+        if (!romDir.exists()) return null
+        val ndsFiles = romDir.listFiles()?.filter {
+            it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".nds") &&
+                !it.name.endsWith(".part") && !it.name.endsWith(".tmp")
+        }?.sortedByDescending { it.name } ?: return null
+
+        if (ndsFiles.isEmpty()) return null
+        val picked = ndsFiles.first().name
+        val match = Regex("""Beta\s*([0-9.]+)""", RegexOption.IGNORE_CASE).find(picked)
+        val ver = if (match != null) "Beta ${match.groupValues[1]}" else ""
+        return picked to ver
+    }
+
+    private fun loadLocalVersion() {
+        var loadedVer = ""
+        var loadedRom = ""
+        if (versionFile.exists()) {
+            try {
+                val json = JSONObject(versionFile.readText(Charsets.UTF_8))
+                loadedVer = json.optString("version", "").trim()
+                loadedRom = json.optString("rom_file", "").trim()
+            } catch (_: Exception) {
+            }
+        }
+
+        val detected = extractVersionFromRomDir()
+        if (detected != null) {
+            currentRomFileName = if (loadedRom.isNotEmpty() && File(romDir, loadedRom).exists()) {
+                loadedRom
+            } else {
+                detected.first
+            }
+            currentVersion = loadedVer.ifEmpty { detected.second }
+        } else {
+            currentRomFileName = ""
+            currentVersion = ""
+        }
+    }
+
+    private fun saveLocalVersion() {
+        try {
+            initEnvironment()
+            val json = JSONObject().apply {
+                put("version", currentVersion)
+                put("rom_file", currentRomFileName)
+                put(
+                    "last_updated",
+                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                )
+            }
+            versionFile.writeText(json.toString(2), Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getCurrentRomInfo(): Pair<File?, String> {
+        if (!romDir.exists()) return null to ""
+
+        if (currentRomFileName.isNotEmpty()) {
+            val f = File(romDir, currentRomFileName)
+            if (f.exists()) {
+                return f to currentVersion
+            }
+        }
+
+        val detected = extractVersionFromRomDir() ?: return null to ""
+        return File(romDir, detected.first) to detected.second
+    }
+
+    private fun findNewestSave(): File? {
+        val candidates = mutableListOf<File>()
+        val dirsToScan = listOf(
+            romDir,
+            baseDir,
+            File(legacyDownloadsBase, "rom"),
+            File(legacyDownloadsBase, "saves")
+        )
+        dirsToScan.forEach { dir ->
+            try {
+                if (dir.exists() && dir.canRead()) {
+                    dir.listFiles()?.filter {
+                        it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".sav")
+                    }?.let { candidates.addAll(it) }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return candidates.maxByOrNull { it.lastModified() }
+    }
+
+    private fun detectAndSyncSave(romFileOverride: File? = null): File? {
+        if (!romDir.exists()) {
+            currentSaveInfo = null
+            return null
+        }
+
+        val romFile = romFileOverride ?: getCurrentRomInfo().first
+        val targetSav = if (romFile != null) {
+            File(romDir, "${romFile.nameWithoutExtension}.sav")
+        } else {
+            File(romDir, "Pokemon Legend Black 2.sav")
+        }
+
+        val romSavFiles = romDir.listFiles()?.filter {
+            it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".sav")
+        } ?: emptyList()
+
+        if (romSavFiles.isEmpty()) {
+            val newestLegacy = findNewestSave()
+            if (newestLegacy != null) {
+                try {
+                    newestLegacy.copyTo(targetSav, overwrite = true)
+                } catch (_: Exception) {
+                }
+            } else {
+                currentSaveInfo = null
+                return null
+            }
+        } else if (!targetSav.exists()) {
+            val newest = findNewestSave()
+            if (newest != null && newest.absolutePath != targetSav.absolutePath) {
+                try {
+                    newest.copyTo(targetSav, overwrite = true)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        if (targetSav.exists()) {
+            currentSaveInfo = SaveInfo(targetSav.name, targetSav.length() / 1024L)
+            return targetSav
+        }
+
+        currentSaveInfo = null
+        return null
+    }
+
+    private fun refreshAllStatus() {
+        loadLocalVersion()
+        val (romFile, ver) = getCurrentRomInfo()
+        detectAndSyncSave(romFile)
+        tvRomVersion.text = "Phiên bản ROM: ${ver.ifEmpty { "Chưa có ROM" }}"
+        tvSaveStatus.text = if (currentSaveInfo != null) "Save: Sẵn sàng" else "Save: Chưa có"
+    }
+
+    private fun closeOverlay() {
+        modalBackdrop.visibility = View.GONE
+        cardMissingRom.visibility = View.GONE
+        cardSettings.visibility = View.GONE
+        cardDownload.visibility = View.GONE
+        cardConfirm.visibility = View.GONE
+        isOverlayOpen = false
+        refreshAllStatus()
+    }
+
+    private fun openModalCard(targetCard: View) {
+        cardMissingRom.visibility = View.GONE
+        cardSettings.visibility = View.GONE
+        cardDownload.visibility = View.GONE
+        cardConfirm.visibility = View.GONE
+        targetCard.visibility = View.VISIBLE
+        modalBackdrop.visibility = View.VISIBLE
+        isOverlayOpen = true
+    }
+
+    private fun showMissingRomOverlay() {
+        openModalCard(cardMissingRom)
+    }
+
+    private fun showSettingsOverlay() {
+        val (_, ver) = getCurrentRomInfo()
+        val verDisplay = ver.ifEmpty { "Chưa có ROM" }
+        val saveTxt = currentSaveInfo?.let { "${it.name} (${it.sizeKb} KB)" }
+            ?: "Chưa có file save trong thư mục Game"
+
+        tvSettingsSubtitle.text = "Phiên bản: $verDisplay   •   Save: $saveTxt"
+        refreshSpeedControls()
+        openModalCard(cardSettings)
+    }
+
+    private fun refreshSpeedControls() {
+        btnSetFfSpeed.text = SpeedSettings.getSpeedDisplayLabel(this)
+        val autoOn = SpeedSettings.isAutoFastForwardEnabled(this)
+        btnSetAutoFf.text = if (autoOn) "BẬT" else "TẮT"
+        btnSetAutoFf.setBackgroundResource(
+            if (autoOn) R.drawable.bg_pill_white else R.drawable.bg_pill_muted
+        )
+        btnSetAutoFf.setTextColor(
+            if (autoOn) Color.parseColor("#111111") else Color.parseColor("#BBBBBB")
+        )
+    }
+
+    private fun showSpeedDropdownMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        val selected = SpeedSettings.getSelectedSpeed(this)
+        FastForwardSpeed.entries.forEachIndexed { index, speed ->
+            val prefix = if (speed == selected) "✓ " else "   "
+            popup.menu.add(0, index, index, "$prefix${speed.label}")
+        }
+        popup.setOnMenuItemClickListener { item ->
+            FastForwardSpeed.entries.getOrNull(item.itemId)?.let { chosen ->
+                SpeedSettings.setSpeed(this, chosen)
+                refreshSpeedControls()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showDarkDialog(
+        title: String,
+        body: String,
+        primaryText: String,
+        secondaryText: String? = "ĐÓNG",
+
+        onPrimary: (() -> Unit)? = null
+    ) {
+        tvConfirmTitle.text = title
+
+        tvConfirmBody.text = body
+        btnConfirmPrimary.text = primaryText
+        btnConfirmPrimary.setOnClickListener {
+            closeOverlay()
+            onPrimary?.invoke()
+        }
+        if (secondaryText != null) {
+            btnConfirmSecondary.visibility = View.VISIBLE
+            btnConfirmSecondary.text = secondaryText
+            btnConfirmSecondary.setOnClickListener { closeOverlay() }
+        } else {
+            btnConfirmSecondary.visibility = View.GONE
+        }
+        openModalCard(cardConfirm)
+    }
+
+    private fun onClickPlay() {
+        if (isOverlayOpen || drasticBusy.get()) return
+        afterDrasticSave { playGame() }
+    }
+
+    private fun playGame() {
+        val (romFile, _) = getCurrentRomInfo()
+        if (romFile == null || !romFile.exists()) {
+            showMissingRomOverlay()
+            return
+        }
+
+        detectAndSyncSave(romFile)
+        val speed = SpeedSettings.getRawMultiplier(this)
+        val autoFastForward = SpeedSettings.isAutoFastForwardEnabled(this)
+        runDrasticWork({ drastic.prepare(romFile, romDir, backupDir, speed, autoFastForward) }) { open ->
+            launchDrastic.launch(open)
+        }
+    }
+
+    private fun afterDrasticSave(action: () -> Unit) {
+        if (drasticBusy.get()) return
+        if (!drastic.hasPendingSave()) {
+            action()
+            return
+        }
+        runDrasticWork({ drastic.syncSave(romDir, backupDir) }, { action() })
+    }
+
+    private fun <T> runDrasticWork(work: () -> T, success: (T) -> Unit) {
+        if (!drasticBusy.compareAndSet(false, true)) return
+        thread {
+            val result = runCatching(work)
+            mainHandler.post {
+                drasticBusy.set(false)
+                if (isFinishing || isDestroyed) return@post
+                refreshAllStatus()
+                result.onSuccess(success).onFailure { error ->
+                    showDarkDialog(
+                        title = "DRASTIC",
+                        body = error.localizedMessage ?: "Không thể chuẩn bị DraStic.",
+                        primaryText = "ĐÓNG",
+                        secondaryText = null
+                    ) {}
+                }
+            }
+        }
+    }
+
+    private fun triggerStartupUpdateCheck() {
+        if (hasCheckedStartupUpdate) return
+        hasCheckedStartupUpdate = true
+
+        // Không kiểm tra cập nhật tự động khi chưa có ROM
+        val (romFile, localVer) = getCurrentRomInfo()
+        if (romFile == null || !romFile.exists()) return
+
+        thread {
+            try {
+                val remote = ReleaseClient.fetchLatestRelease(timeoutMs = 7000)
+                if (remote.version.isNotEmpty() && localVer.isNotEmpty() && remote.version != localVer) {
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed || isOverlayOpen) return@post
+                        showDarkDialog(
+                            title = "PHÁT HIỆN BẢN CẬP NHẬT MỚI!",
+                            body = "Đã có phiên bản mới: ${remote.version}\n" +
+                                "(Phiên bản hiện tại: $localVer)\n\n" +
+                                "Nội dung cập nhật:\n${remote.changelogVi}\n\n" +
+                                "Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)",
+                            primaryText = "NÂNG CẤP NGAY",
+                            secondaryText = "ĐỂ SAU",
+                        ) {
+                            startUnifiedDownload(remote)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun checkAndUpdate() {
+        if (isOverlayOpen) return
+
+
+        thread {
+            try {
+                val remote = ReleaseClient.fetchLatestRelease(timeoutMs = 10000)
+                val (localRom, localVer) = getCurrentRomInfo()
+
+                mainHandler.post {
+                    if (localRom != null && localRom.exists() && localVer == remote.version) {
+                        refreshAllStatus()
+                        showDarkDialog(
+                            title = "BẢN MỚI NHẤT",
+                            body = "Bạn đang chơi phiên bản mới nhất ($localVer)!\nKhông có bản cập nhật mới.",
+                            primaryText = "ĐÓNG",
+                            secondaryText = null,
+                        )
+                        return@post
+                    }
+
+                    val curDisplay = localVer.ifEmpty { "Chưa có" }
+                    showDarkDialog(
+                        title = "BẢN CẬP NHẬT MỚI!",
+                        body = "Phiên bản hiện tại: $curDisplay\n" +
+                            "Phiên bản mới: ${remote.version}\n\n" +
+                            "Nội dung cập nhật:\n${remote.changelogVi}\n\n" +
+                            "Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)",
+                        primaryText = "NÂNG CẤP NGAY",
+                        secondaryText = "BỎ QUA",
+                    ) {
+                        startUnifiedDownload(remote)
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    refreshAllStatus()
+                    showDarkDialog(
+                        title = "LỖI KẾT NỐI",
+                        body = "Không thể kết nối đến máy chủ cập nhật:\n${e.localizedMessage}",
+                        primaryText = "ĐÓNG",
+                        secondaryText = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun triggerFullDownload() {
+        closeOverlay()
+
+
+        thread {
+            try {
+                val remote = ReleaseClient.fetchLatestRelease(timeoutMs = 12000)
+                mainHandler.post {
+                    startUnifiedDownload(remote)
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    refreshAllStatus()
+                    showDarkDialog(
+                        title = "LỖI KẾT NỐI",
+                        body = "Không thể lấy thông tin tải từ máy chủ:\n${e.localizedMessage}",
+                        primaryText = "ĐÓNG",
+                        secondaryText = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startUnifiedDownload(remote: RemoteReleaseInfo) {
+        if (drastic.hasPendingSave()) {
+            afterDrasticSave { startUnifiedDownload(remote) }
+            return
+        }
+        dlCancelled.set(false)
+        isDownloadActive = true
+        lastDlTitle = "ĐANG TẢI ROM ${remote.version}..."
+        lastDlProgress = 0
+        lastDlStats = "Đang kết nối đến máy chủ cập nhật..."
+
+        tvDlTitle.text = lastDlTitle
+        pbDownload.progress = 0
+        tvDlStats.text = lastDlStats
+        btnDlCancel.setOnClickListener {
+            dlCancelled.set(true)
+            isDownloadActive = false
+            closeOverlay()
+        }
+        openModalCard(cardDownload)
+
+        val targetRomName = "Pokemon Legend Black 2 (${remote.version}).nds"
+        val targetRomFile = File(romDir, targetRomName)
+        val tempPartFile = File(romDir, "$targetRomName.part")
+
+        thread {
+            try {
+                initEnvironment()
+                if (tempPartFile.exists()) tempPartFile.delete()
+
+                ReleaseClient.downloadFile(
+                    urlStr = remote.downloadUrl,
+                    destPartFile = tempPartFile,
+                    expectedSize = remote.fileSize,
+                    cancelled = dlCancelled
+                ) { downloaded, total, pct, speedMbps ->
+                    lastDlProgress = pct
+                    lastDlStats = String.format(
+                        Locale.US,
+                        "Đã tải: %.1f MB / %.1f MB (%d%%)   •   %.2f MB/s",
+                        downloaded / (1024.0 * 1024.0),
+                        total / (1024.0 * 1024.0),
+                        pct,
+                        speedMbps
+                    )
+                    mainHandler.post {
+                        if (isOverlayOpen && cardDownload.visibility == View.VISIBLE) {
+                            pbDownload.progress = lastDlProgress
+                            tvDlStats.text = lastDlStats
+                        }
+                    }
+                }
+
+                if (dlCancelled.get()) {
+                    if (tempPartFile.exists()) tempPartFile.delete()
+                    isDownloadActive = false
+                    return@thread
+                }
+
+                // STEP A: Backup & Migrate existing save seamlessly
+                val existingSave = findNewestSave()
+                if (existingSave != null && existingSave.exists()) {
+                    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                    val bakFile = File(backupDir, "save_pre_${remote.version}_$ts.bak")
+                    try {
+                        existingSave.copyTo(bakFile, overwrite = true)
+                    } catch (_: Exception) {
+                    }
+
+                    val newSavFile = File(romDir, "Pokemon Legend Black 2 (${remote.version}).sav")
+                    if (existingSave.absolutePath != newSavFile.absolutePath) {
+                        try {
+                            existingSave.copyTo(newSavFile, overwrite = true)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                // STEP B: Finalize ROM & Remove obsolete .nds files
+                romDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.lowercase(Locale.ROOT).endsWith(".nds") &&
+                        f.name != targetRomName && !f.name.endsWith(".part")
+                    ) {
+                        try {
+                            f.delete()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                if (targetRomFile.exists()) targetRomFile.delete()
+                if (!tempPartFile.renameTo(targetRomFile)) {
+                    tempPartFile.copyTo(targetRomFile, overwrite = true)
+                    tempPartFile.delete()
+                }
+
+                // STEP C: Save version.json
+                currentVersion = remote.version
+                currentRomFileName = targetRomName
+                saveLocalVersion()
+                isDownloadActive = false
+
+                mainHandler.post {
+                    closeOverlay()
+                    refreshAllStatus()
+                    showDarkDialog(
+                        title = "THÀNH CÔNG",
+                        body = "Đã cập nhật lên ${remote.version} thành công!\n" +
+                            "Save của bạn đã được chuyển sang bản mới và bảo toàn 100%.\n\n" +
+                            "Bạn có thể bấm [VÀO GAME] ngay.",
+                        primaryText = "VÀO GAME NGAY",
+                        secondaryText = "ĐÓNG",
+                    ) {
+                        onClickPlay()
+                    }
+                }
+            } catch (e: Exception) {
+                if (tempPartFile.exists()) tempPartFile.delete()
+                isDownloadActive = false
+                mainHandler.post {
+                    closeOverlay()
+                    refreshAllStatus()
+                    showDarkDialog(
+                        title = "LỖI TẢI ROM",
+                        body = "Không thể tải file ROM từ máy chủ:\n${e.localizedMessage}",
+                        primaryText = "ĐÓNG",
+                        secondaryText = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openGameFolder() {
+        initEnvironment()
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("ROM Folder", romDir.absolutePath))
+
+        try {
+            val docUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:Android/data/$packageName/files/rom"
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            return
+        } catch (_: Exception) {
+        }
+
+        showDarkDialog(
+            title = "VỊ TRÍ THƯ MỤC GAME",
+            body = "Đường dẫn thư mục chứa ROM & Save đã được sao chép:\n${romDir.absolutePath}\n\n" +
+                "Trên Android 11+, bạn nên dùng trực tiếp nút [CHỌN FILE ROM], [NHẬP FILE SAVE] hoặc [XUẤT FILE SAVE] ngay trong ứng dụng để thao tác nhanh và không cần cấp quyền bộ nhớ.",
+            primaryText = "ĐÃ HIỂU",
+            secondaryText = null,
+        )
+    }
+
+    private fun onClickSyncSave() {
+        val synced = detectAndSyncSave()
+        refreshAllStatus()
+        if (synced != null && currentSaveInfo != null) {
+            showDarkDialog(
+                title = "ĐỒNG BỘ SAVE THÀNH CÔNG",
+                body = "Đã quét và chuẩn hóa file Save khớp với phiên bản hiện tại!\n\n" +
+                    "File save: ${currentSaveInfo!!.name}\n" +
+                    "Dung lượng: ${currentSaveInfo!!.sizeKb} KB",
+                primaryText = "VỀ CÀI ĐẶT",
+                secondaryText = null,
+            ) {
+                showSettingsOverlay()
+            }
+        } else {
+            showDarkDialog(
+                title = "CHƯA CÓ FILE SAVE",
+                body = "Chưa phát hiện file save (.sav) nào trong thư mục Game.\n\n" +
+                    "Bạn có thể bấm [NHẬP FILE SAVE] để chọn file .sav/.dsv từ máy hoặc vào game chơi để tạo save mới.",
+                primaryText = "NHẬP FILE SAVE",
+                secondaryText = "VỀ CÀI ĐẶT",
+            ) {
+                pickSaveLauncher.launch(arrayOf("*/*"))
+            }
+        }
+    }
+
+    private fun onClickExportSave() {
+        val (romFile, _) = getCurrentRomInfo()
+        val sav = detectAndSyncSave(romFile)
+        if (sav == null || !sav.exists()) {
+            showDarkDialog(
+                title = "CHƯA CÓ FILE SAVE",
+                body = "Chưa có file save (.sav) để xuất. Hãy vào game chơi và lưu game (Save trong menu game) trước nhé!",
+                primaryText = "VỀ CÀI ĐẶT",
+                secondaryText = null,
+            ) {
+                showSettingsOverlay()
+            }
+            return
+        }
+        exportSaveLauncher.launch(sav.name)
+    }
+
+    private fun importRomFromUri(uri: Uri) {
+        val fileName = resolveFileName(uri) ?: "Pokemon Legend Black 2.nds"
+        if (!fileName.lowercase(Locale.ROOT).endsWith(".nds")) {
+            Toast.makeText(this, "Vui lòng chọn đúng file ROM đuôi .nds!", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            initEnvironment()
+            val dest = File(romDir, fileName)
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            val match = Regex("""Beta\s*([0-9.]+)""", RegexOption.IGNORE_CASE).find(fileName)
+            currentVersion = if (match != null) "Beta ${match.groupValues[1]}" else currentVersion
+            currentRomFileName = fileName
+            saveLocalVersion()
+            closeOverlay()
+            refreshAllStatus()
+            Toast.makeText(this, "Đã nạp ROM: $fileName", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Lỗi nhập file ROM: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importSaveFromUri(uri: Uri) {
+        val fileName = resolveFileName(uri) ?: "imported.sav"
+        val lower = fileName.lowercase(Locale.ROOT)
+        if (!lower.endsWith(".sav") && !lower.endsWith(".dsv")) {
+            Toast.makeText(this, "Vui lòng chọn file save đuôi .sav hoặc .dsv!", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            initEnvironment()
+            var bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Không thể đọc file save")
+
+            // If DeSmuME .dsv (512KB + footer), extract clean 512KB raw battery save
+            if (lower.endsWith(".dsv") && bytes.size > 524288) {
+                bytes = bytes.copyOf(524288)
+            }
+
+            val (romFile, _) = getCurrentRomInfo()
+            val targetName = if (romFile != null) {
+                "${romFile.nameWithoutExtension}.sav"
+            } else {
+                "Pokemon Legend Black 2.sav"
+            }
+            val dest = File(romDir, targetName)
+            if (dest.exists()) {
+                val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                dest.copyTo(File(backupDir, "save_pre_import_$ts.bak"), overwrite = true)
+            }
+            dest.writeBytes(bytes)
+            detectAndSyncSave(romFile)
+            refreshAllStatus()
+            Toast.makeText(this, "Đã nhập và chuẩn hóa save: $targetName", Toast.LENGTH_LONG).show()
+            showSettingsOverlay()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Lỗi nhập file save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun exportSaveToUri(destUri: Uri) {
+        try {
+            val (romFile, _) = getCurrentRomInfo()
+            val sav = detectAndSyncSave(romFile) ?: throw IllegalStateException("Không tìm thấy file save")
+            contentResolver.openOutputStream(destUri)?.use { output ->
+                sav.inputStream().use { input ->
+                    input.copyTo(output)
+                }
+            }
+            Toast.makeText(this, "Đã xuất file save: ${sav.name}", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Lỗi xuất file save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun backupActiveSaveSilent() {
+        try {
+            val (romFile, ver) = getCurrentRomInfo()
+            val sav = detectAndSyncSave(romFile) ?: return
+            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val tag = ver.ifEmpty { "game" }
+            sav.copyTo(File(backupDir, "save_${tag}_$ts.bak"), overwrite = true)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String? {
+        if (uri.scheme == "content") {
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) return cursor.getString(idx)
+                }
+            }
+        }
+        return uri.path?.substringAfterLast('/')
+    }
+}

@@ -26,3 +26,16 @@ pip install pillow pyinstaller
 pyinstaller "Pokemon Legend Black 2.spec" --noconfirm
 ```
 File thực thi hoàn chỉnh sẽ được tạo trong thư mục `dist/`.
+
+## Build Android
+
+Module `:launcher` chứa launcher và tích hợp DraStic ARM64. Dùng JDK 21, Android SDK 37 và APK nguồn DraStic r2.6.0.4a làm đầu vào trên máy build.
+
+```powershell
+cd android
+.\gradlew.bat :launcher:assembleDebug "-PlegendDrasticApk=C:/path/to/drastic.apk"
+```
+
+APK debug ở `launcher/build/outputs/apk/debug/` và cài cạnh launcher chính. Để build OTA, dùng `:launcher:assembleRelease` và cấu hình khóa ký hiện tại của launcher trong `android/local.properties` theo [hướng dẫn cấu hình khóa](android/README.md#build-steps). APK OTA giữ ID `com.legendblack2.app` và đọc ROM, save, bản sao lưu từ các thư mục dữ liệu hiện tại.
+
+Đấu online trên DraStic cần bản vá đi kèm với đúng SHA-256 của ROM. Dùng `android/tools/pack_drastic_adapter.py` khi chuẩn bị bản ROM mới. ROM chưa có bản vá vẫn chơi offline.
