@@ -2,8 +2,10 @@ import os, sys, json, time, shutil, subprocess, hashlib, threading, ctypes, re
 import urllib.request, urllib.error, urllib.parse
 import tkinter as tk
 from tkinter import messagebox
+from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 from launcher_updates import APP_VERSION, connection_error, download_update, latest_update, mark_started, open_https, start_replacement
+from windows_cloud_save import WindowsCloudSave, game_save, snapshot, run_cloud_watch
 from melonds_config import (
     SPEED_OPTIONS,
     SPEED_TO_LABEL,
@@ -213,6 +215,17 @@ class LauncherGUI:
         self.ver_data = get_current_version()
         self.launcher_settings = load_launcher_settings(APP_DIR)
         self.current_save_info = None
+        self.cloud = None
+        self.cloud_busy = False
+        self.cloud_uploader = threading.Event()
+        try:
+            self.cloud = WindowsCloudSave(APP_DIR)
+            tracked = self.cloud.tracked()
+            if tracked:
+                self.start_cloud_watcher(tracked['generation'])
+            threading.Thread(target=self.cloud_upload_loop, daemon=True).start()
+        except Exception:
+            pass  # Local gameplay does not depend on cloud storage.
         self.is_overlay_open = False
         self.dl_cancelled = False
         self._hotkey_capture_active = False
@@ -598,7 +611,10 @@ class LauncherGUI:
                         if not os.path.exists(target_sav):
                             shutil.move(src, target_sav)
                         else:
-                            os.remove(src)
+                            digest = hashlib.sha256(Path(src).read_bytes()).hexdigest()[:16]
+                            archive = Path(BACKUP_DIR) / f"legacy-{digest}.sav"
+                            if not archive.exists():
+                                shutil.move(src, archive)
                     except Exception: pass
             try:
                 if not os.listdir(OLD_SAVE_DIR):
@@ -665,6 +681,8 @@ class LauncherGUI:
             print("Apply melonDS config warning:", e)
 
     def launch_game(self):
+        if self.cloud_busy:
+            return
         rom_path, _ = self.get_current_rom_info()
 
         if not rom_path or not os.path.exists(rom_path):
@@ -682,8 +700,25 @@ class LauncherGUI:
         self.launcher_settings = load_launcher_settings(APP_DIR)
         self.apply_settings_to_melonds()
 
+        tracking = None
+        if self.cloud is not None:
+            try:
+                account = self.cloud.account()
+                if account:
+                    save_path = game_save(rom_path)
+                    tracking = (save_path, snapshot(save_path), account)
+            except (OSError, ValueError):
+                pass
+
         try:
             self.game_proc = subprocess.Popen([emu_path, rom_path])
+
+            if tracking is not None:
+                try:
+                    path, baseline, account = tracking
+                    self.start_cloud_watcher(self.cloud.track(path, self.game_proc.pid, baseline, account))
+                except Exception:
+                    messagebox.showwarning("Cloud save", "Chưa khởi động được đồng bộ tự động. Save trong game vẫn được lưu trên máy.")
 
             if self.launcher_settings.get("auto_fast_forward"):
                 ff_qt = self.launcher_settings["ff_hotkey_qt"]
@@ -709,6 +744,128 @@ class LauncherGUI:
 
         except Exception as e:
             messagebox.showerror("Lỗi khởi chạy", str(e))
+
+    def start_cloud_watcher(self, generation):
+        command = [sys.executable] if getattr(sys, 'frozen', False) else [sys.executable, __file__]
+        environment = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT='1')
+        subprocess.Popen(command + ['--cloud-watch', generation], env=environment,
+                         creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def cloud_upload_loop(self):
+        delay = 8
+        while True:
+            try:
+                self.cloud.push()
+                delay = 8
+            except Exception:
+                delay = min(120, delay * 2)
+            self.cloud_uploader.wait(delay)
+            self.cloud_uploader.clear()
+
+    def cloud_task(self, work, finished):
+        if self.cloud_busy:
+            return
+        self.cloud_busy = True
+
+        def done(result, error):
+            self.cloud_busy = False
+            if error:
+                messagebox.showerror("Cloud save", str(error))
+            else:
+                finished(result)
+
+        def worker():
+            try:
+                result = work()
+            except Exception as error:
+                self.root.after(0, done, None, error)
+            else:
+                self.root.after(0, done, result, None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def open_cloud_save(self, event):
+        if self.cloud is None:
+            messagebox.showerror("Cloud save", "Không mở được thư mục đồng bộ trên Windows.")
+            return
+        if self.cloud_busy:
+            return
+        account = self.cloud.account()
+        menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
+        if account:
+            menu.add_command(label=account['email'], state='disabled')
+            menu.add_command(label=self.cloud.status(account), state='disabled')
+            menu.add_separator()
+            menu.add_command(label='Kiểm tra và chọn save', command=self.cloud_compare)
+            menu.add_command(label='Đăng nhập lại bằng Google', command=self.cloud_sign_in)
+            menu.add_command(label='Đăng xuất', command=lambda: self.cloud_task(self.cloud.sign_out, self.cloud_signed_out))
+        else:
+            menu.add_command(label='Đăng nhập Google', command=self.cloud_sign_in)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def cloud_sign_in(self):
+        if self.is_game_running():
+            messagebox.showinfo("Cloud save", "Hãy lưu trong game và đóng melonDS trước khi đổi tài khoản.")
+            return
+
+        def signed_in(_):
+            self.cloud_uploader.set()
+            messagebox.showinfo("Cloud save", "Đã kết nối Google. Save tiếp theo trong game sẽ tự đồng bộ.")
+
+        self.cloud_task(self.cloud.sign_in, signed_in)
+
+    def cloud_signed_out(self, revoked):
+        text = "Đã đăng xuất. Save trong máy vẫn còn." if revoked else (
+            "Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên.")
+        messagebox.showinfo("Cloud save", text)
+
+    def cloud_compare(self):
+        if self.is_game_running():
+            messagebox.showinfo("Cloud save", "Hãy lưu trong game và đóng melonDS trước khi chọn tiến trình.")
+            return
+        account = self.cloud.account()
+        if not account:
+            return
+
+        def fetch():
+            path = game_save(self.get_current_rom_info()[0])
+            return path, snapshot(path), self.cloud.latest()
+
+        def choose(result):
+            path, local, remote = result
+            if local is None and remote is None:
+                messagebox.showinfo("Cloud save", "Chưa có save. Hãy lưu trong game để bắt đầu đồng bộ.")
+                return
+            if remote and remote[1] == local:
+                restore = False
+            elif remote and local is not None:
+                restore = messagebox.askyesnocancel("Chọn tiến trình",
+                    "Có hai tiến trình khác nhau. Chọn Yes để khôi phục từ cloud và sao lưu save trên máy. "
+                    "Chọn No để dùng tiến trình trên máy làm bản cloud mới nhất.")
+                if restore is None:
+                    return
+            else:
+                restore = remote is not None
+                prompt = "Tải tiến trình từ cloud về máy?" if restore else "Tải tiến trình trên máy lên cloud?"
+                if not messagebox.askyesno("Cloud save", prompt):
+                    return
+
+            def apply():
+                if self.is_game_running() or path != game_save(self.get_current_rom_info()[0]):
+                    raise OSError("Hãy đóng melonDS và kiểm tra lại ROM hiện tại.")
+                self.cloud.choose(account['account'], path, local, remote, BACKUP_DIR, restore)
+
+            def applied(_):
+                self.refresh_all_status()
+                messagebox.showinfo("Cloud save", "Đã khôi phục save từ cloud." if restore else "Save trên máy đã đồng bộ lên cloud.")
+
+            self.cloud_task(apply, applied)
+
+        self.cloud_task(fetch, choose)
 
     # =========================================================================
     # IN-CANVAS OVERLAY SYSTEM (100% Free of Win32 Freezes or Grabbing Deadlocks)
@@ -966,10 +1123,16 @@ class LauncherGUI:
         self.canvas.tag_bind(it_m_sync, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_sync, image=img_m_sync_n)))
         self.canvas.tag_bind(it_m_sync, "<Button-1>", lambda e: self.on_click_sync_save())
 
-        # Row 2 Left: Tải lại từ server
-        img_m_dl_n = self.make_pill_texture(MW - 64, btn_h, (255, 255, 255, 255), None, 0, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
-        img_m_dl_h = self.make_pill_texture(MW - 64, btn_h, (232, 232, 232, 255), (250, 250, 250, 255), 1, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
-        it_m_dl = self.canvas.create_image(x1 + 32, y1 + 130, anchor="nw", image=img_m_dl_n, tags="modal_layer")
+        # Row 2: cloud save and ROM download
+        img_cloud_n = self.make_pill_texture(w_half, btn_h, (23, 23, 23, 220), (255, 255, 255, 180), 1, "ĐỒNG BỘ SAVE GOOGLE", (255, 255, 255, 255), bold=True, font_size=12)
+        img_cloud_h = self.make_pill_texture(w_half, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "ĐỒNG BỘ SAVE GOOGLE", (255, 255, 255, 255), bold=True, font_size=12)
+        it_cloud = self.canvas.create_image(x1 + 32, y1 + 130, anchor="nw", image=img_cloud_n, tags="modal_layer")
+        self.canvas.tag_bind(it_cloud, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_cloud, image=img_cloud_h)))
+        self.canvas.tag_bind(it_cloud, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_cloud, image=img_cloud_n)))
+        self.canvas.tag_bind(it_cloud, "<Button-1>", self.open_cloud_save)
+        img_m_dl_n = self.make_pill_texture(w_half, btn_h, (255, 255, 255, 255), None, 0, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
+        img_m_dl_h = self.make_pill_texture(w_half, btn_h, (232, 232, 232, 255), (250, 250, 250, 255), 1, "TẢI LẠI TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=12)
+        it_m_dl = self.canvas.create_image(x1 + 296, y1 + 130, anchor="nw", image=img_m_dl_n, tags="modal_layer")
         self.canvas.tag_bind(it_m_dl, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_m_dl, image=img_m_dl_h)))
         self.canvas.tag_bind(it_m_dl, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_m_dl, image=img_m_dl_n)))
         self.canvas.tag_bind(it_m_dl, "<Button-1>", lambda e: self.trigger_full_download())
@@ -1035,7 +1198,7 @@ class LauncherGUI:
         # Keep Python object references to prevent garbage collection
         self._modal_refs = [
             img_m_game_n, img_m_game_h, img_m_sync_n, img_m_sync_h,
-            img_m_dl_n, img_m_dl_h,
+            img_m_dl_n, img_m_dl_h, img_cloud_n, img_cloud_h,
             img_dd_n, img_dd_h, img_tg_n, img_tg_h, img_hk_n, img_hk_h,
             self.modal_card_photo
         ]
@@ -1541,7 +1704,9 @@ class LauncherGUI:
         threading.Thread(target=bg_check, daemon=True).start()
 
 if __name__ == "__main__":
-    from pathlib import Path
+    if len(sys.argv) == 3 and sys.argv[1] == '--cloud-watch':
+        run_cloud_watch(APP_DIR, sys.argv[2])
+        sys.exit(0)
 
     root = tk.Tk()
     app = LauncherGUI(root)

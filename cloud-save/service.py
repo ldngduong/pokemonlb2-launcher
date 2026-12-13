@@ -21,6 +21,7 @@ SAVE_SIZE = 512 * 1024
 FLOW_TTL = 600
 SESSION_TTL = 30 * 86400
 APPS = {'com.legendblack2.app', 'com.legendblack2.app.qa'}
+WINDOWS_APP = 'com.legendblack2.app.windows'
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 REVISION = re.compile(r'[0-9a-f]{32}\Z')
 GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
@@ -129,8 +130,12 @@ class Service:
             raise ValueError('Google account has no verified email')
         return subject, email
 
-    def start(self, app):
-        if app not in APPS:
+    def start(self, app, port=None):
+        if app == WINDOWS_APP and type(port) is int and 1024 <= port <= 65535:
+            destination = f'http://127.0.0.1:{port}/oauth/finish'
+        elif app in APPS and port is None:
+            destination = app + '://cloud/finish'
+        else:
             raise Failure('400 Bad Request', 'invalid_app')
         if not self.client_id or not self.client_secret:
             raise Failure('503 Service Unavailable', 'oauth_unconfigured')
@@ -142,7 +147,7 @@ class Service:
             if db.execute('SELECT COUNT(*) FROM flows WHERE created > ?', (now - 60,)).fetchone()[0] >= 120:
                 raise Failure('429 Too Many Requests', 'try_later')
             db.execute('INSERT INTO flows VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)',
-                       (token_hash(state), token_hash(proof), app, verifier, now))
+                       (token_hash(state), token_hash(proof), destination, verifier, now))
         challenge = base64.urlsafe_b64encode(sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode()
         query = urlencode(dict(client_id=self.client_id, redirect_uri=self.callback, response_type='code',
                                scope='openid email', state=state, prompt='select_account',
@@ -160,17 +165,20 @@ class Service:
                 raise Failure('400 Bad Request', 'expired_oauth_flow')
             db.execute('UPDATE flows SET verifier=? WHERE state=?', ('', state))
         code = query.get('code', [''])[0]
+        destination = flow['app']
+        if destination in APPS:  # Flows created just before a running service was upgraded.
+            destination += '://cloud/finish'
         if query.get('error') or not code or len(code) > 4096:
-            return flow['app'] + '://cloud/finish?error=cancelled'
+            return destination + '?error=cancelled'
         try:
             subject, email = self.exchange(code, flow['verifier'])
         except (URLError, ValueError, KeyError, OSError):
-            return flow['app'] + '://cloud/finish?error=google'
+            return destination + '?error=google'
         claim = secrets.token_urlsafe(32)
         with self.db() as db:
             db.execute('UPDATE flows SET claim=?, subject=?, email=? WHERE state=?',
                        (token_hash(claim), subject, email, state))
-        return flow['app'] + '://cloud/finish?' + urlencode({'claim': claim})
+        return destination + '?' + urlencode({'claim': claim})
 
     def claim(self, proof, claim):
         now = int(time.time())
@@ -266,8 +274,9 @@ class Service:
         if (method, path) == ('GET', '/health'):
             return {'status': 'ok', 'oauthConfigured': bool(self.client_id and self.client_secret)}
         if (method, path) == ('POST', '/v1/oauth/start'):
-            app = self.json_body(env).get('app')
-            return self.start(app if isinstance(app, str) else '')
+            body = self.json_body(env)
+            app = body.get('app')
+            return self.start(app if isinstance(app, str) else '', body.get('redirectPort'))
         if (method, path) == ('GET', '/oauth/google/callback'):
             query = parse_qs(env.get('QUERY_STRING', ''), max_num_fields=24)
             link = html.escape(self.finish_google(query), quote=True)

@@ -3,15 +3,15 @@ name: Build Legend Black 2 Android Launcher
 on:
   workflow_dispatch:
     inputs:
-      draft_tag:
-        description: Sign a locally built APK from this draft tag (leave blank to build in CI)
+      draft_id:
+        description: Sign an APK from this draft release ID (leave blank to build in CI)
         type: string
       unsigned_sha256:
         description: SHA-256 of the unsigned draft asset
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -35,7 +35,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Configure Signing and Build APK
-        if: inputs.draft_tag == ''
+        if: inputs.draft_id == ''
         working-directory: android
         env:
           MELONDS_KEYSTORE: ${{ secrets.MELONDS_KEYSTORE }}
@@ -63,26 +63,28 @@ jobs:
           ./gradlew :launcher:assembleRelease "-PlegendDrasticApk=$RUNNER_TEMP/drastic.apk" "-PlegendDrasticArm32Apk=$RUNNER_TEMP/drastic-arm32.apk" --no-daemon
 
       - name: Prepare Release APK
-        if: inputs.draft_tag == ''
+        if: inputs.draft_id == ''
         run: |
           cp android/launcher/build/outputs/apk/release/launcher-release.apk PokemonLegendBlack2-Android.apk
           ls -lh PokemonLegendBlack2-Android.apk
 
       - name: Sign a checked draft APK
-        if: inputs.draft_tag != ''
+        if: inputs.draft_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          DRAFT_TAG: ${{ inputs.draft_tag }}
+          DRAFT_ID: ${{ inputs.draft_id }}
           EXPECTED_SHA256: ${{ inputs.unsigned_sha256 }}
           MELONDS_KEYSTORE: ${{ secrets.MELONDS_KEYSTORE }}
           MELONDS_KEYSTORE_PASSWORD: ${{ secrets.MELONDS_KEYSTORE_PASSWORD }}
         run: |
-          [[ "$DRAFT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$DRAFT_ID" =~ ^[0-9]+$ ]]
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
-          test "$(gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft)" = true
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID")
+          test "$(jq -r .draft <<< "$draft")" = true
+          asset_id=$(jq -er '.assets[] | select(.name == "PokemonLegendBlack2-Android-unsigned.apk") | .id' <<< "$draft")
           umask 077
-          gh release download "$DRAFT_TAG" --pattern PokemonLegendBlack2-Android-unsigned.apk --dir "$RUNNER_TEMP"
           unsigned="$RUNNER_TEMP/PokemonLegendBlack2-Android-unsigned.apk"
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "$unsigned"
           printf '%s  %s\n' "$EXPECTED_SHA256" "$unsigned" | sha256sum --check --strict
           printf '%s' "$MELONDS_KEYSTORE" | base64 -d > "$RUNNER_TEMP/launcher.jks"
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
