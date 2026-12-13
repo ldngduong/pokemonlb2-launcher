@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.system.ErrnoException;
+import android.net.Uri;
+import me.magnum.melonds.common.romprocessors.NdsRomFileProcessor;
+import me.magnum.melonds.common.uridelegates.StandardFileUriHandler;
+import me.magnum.melonds.domain.model.rom.Rom;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
@@ -20,6 +24,7 @@ import java.util.Arrays;
 
 final class DraSticSession {
     static final String ROM = "embedded_rom";
+    static final String MELON_CORE = "embedded_melonds";
     static final String ROM_REVISION = "embedded_rom_revision";
     static final String SPEED = "embedded_speed";
     static final String AUTO_FAST_FORWARD = "embedded_auto_fast_forward";
@@ -38,6 +43,11 @@ final class DraSticSession {
     boolean hasPendingSave() { return preferences.contains("pending_save"); }
 
     static File dataDirectory(Context context) { return new File(context.getFilesDir(), "drastic-game"); }
+
+    static File workingSave(Context context, boolean melon) {
+        return melon ? new File(context.getFilesDir(), "melonds-game/legend.sav")
+                : new File(dataDirectory(context), "backup/legend.sav");
+    }
 
     static File prepareSavestateDirectory(File data, String revision) throws IOException {
         if (revision == null || !revision.matches("[a-f0-9]{64}")) {
@@ -66,7 +76,11 @@ final class DraSticSession {
         }
     }
 
-    Intent prepare(File source, File romDir, File backupDir, String speed, boolean autoFastForward) throws IOException {
+    Intent prepare(File source, File romDir, File backupDir, String speed, boolean autoFastForward, boolean melon) throws IOException {
+        byte[] digest = DraSticGameFiles.digest(source);
+        String revision = DraSticGameFiles.hex(digest);
+        if (melon) return prepareSave(source, source, romDir, backupDir, revision, speed, autoFastForward, true, true);
+
         File data = dataDirectory(context);
         File dataBackup = new File(data, "backup");
         File scripts = new File(data, "scripts");
@@ -76,8 +90,6 @@ final class DraSticSession {
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Không tạo được thư mục DraStic.");
         }
 
-        byte[] digest = DraSticGameFiles.digest(source);
-        String revision = DraSticGameFiles.hex(digest);
         String asset = "drastic/" + revision + "/socket-adapter";
         File target = new File(romCache, "legend.nds");
         File adapted;
@@ -98,14 +110,32 @@ final class DraSticSession {
             }
         }
 
+        return prepareSave(source, adapted, romDir, backupDir, revision, speed, autoFastForward, false, online);
+    }
+
+    private Intent prepareSave(File source, File activeRom, File romDir, File backupDir, String revision,
+                               String speed, boolean autoFastForward, boolean melon, boolean online) throws IOException {
         File canonical = new File(romDir, source.getName().substring(0, source.getName().length() - 4) + ".sav");
         byte[] old = canonical.exists() ? DraSticGameFiles.readSave(new FileInputStream(canonical)) : null;
-        File working = new File(dataBackup, "legend.sav");
+        File working = workingSave(context, melon);
+        File workingDirectory = working.getParentFile();
+        if (!workingDirectory.isDirectory() && !workingDirectory.mkdirs()) {
+            throw new IOException("Không tạo được thư mục save của lõi.");
+        }
         if (old == null) {
-            if (working.exists() && !working.delete()) throw new IOException("Không dọn được save tạm DraStic.");
+            if (working.exists() && !working.delete()) throw new IOException("Không dọn được save tạm của lõi.");
         } else {
-            backup(backupDir, old, "before-drastic");
+            backup(backupDir, old, melon ? "before-melonds" : "before-drastic");
             DraSticGameFiles.writeSave(working, old);
+        }
+        Intent launch;
+        if (melon) {
+            NdsRomFileProcessor processor = new NdsRomFileProcessor(context, new StandardFileUriHandler());
+            Rom rom = processor.getRomFromUri(Uri.fromFile(activeRom), Uri.fromFile(romDir));
+            if (rom == null) throw new IOException("melonDS không đọc được thông tin ROM.");
+            launch = LegendApplication.Companion.openMelon(context, rom, working);
+        } else {
+            launch = new Intent(context, DraSticEmbeddedActivity.class);
         }
         String previousSave = old == null ? "" : DraSticGameFiles.hex(DraSticGameFiles.digest(old));
         CloudSave cloud = new CloudSave(context);
@@ -113,11 +143,12 @@ final class DraSticSession {
         String cloudAccount = account == null ? null : account.getId();
         boolean continues = cloudAccount != null && cloud.canContinue(cloudAccount, previousSave);
         if (!preferences.edit().putString("pending_save", canonical.getName()).putString("pending_digest", previousSave)
-                .putString("pending_cloud_account", cloudAccount).putBoolean("pending_cloud_continues", continues).commit()) {
-            throw new IOException("Không thể lưu trạng thái phiên DraStic.");
+                .putBoolean("pending_melonds", melon).putString("pending_cloud_account", cloudAccount).putBoolean("pending_cloud_continues", continues).commit()) {
+            throw new IOException("Không thể lưu trạng thái phiên chơi.");
         }
-        return new Intent(context, DraSticEmbeddedActivity.class)
-                .putExtra(ROM, adapted.getAbsolutePath())
+        return launch
+                .putExtra(ROM, activeRom.getAbsolutePath())
+                .putExtra(MELON_CORE, melon)
                 .putExtra(ROM_REVISION, revision)
                 .putExtra(SPEED, speed)
                 .putExtra(AUTO_FAST_FORWARD, autoFastForward)
@@ -147,7 +178,9 @@ final class DraSticSession {
         String name = preferences.getString("pending_save", null);
         if (name == null) return;
         String started = preferences.getString("pending_digest", "");
-        File working = new File(dataDirectory(context), "backup/legend.sav");
+        boolean melon = preferences.getBoolean("pending_melonds", false);
+        String core = melon ? "melonds" : "drastic";
+        File working = workingSave(context, melon);
         boolean conflict = false;
         if (working.length() != 0) {
             byte[] fresh;
@@ -155,21 +188,21 @@ final class DraSticSession {
                 fresh = DraSticGameFiles.readSave(new FileInputStream(working));
             } catch (IOException malformed) {
                 if (!backupDir.isDirectory() && !backupDir.mkdirs()) throw malformed;
-                File recovery = File.createTempFile("drastic-recovery-", ".bak", backupDir);
+                File recovery = File.createTempFile(core + "-recovery-", ".bak", backupDir);
                 try (InputStream input = new FileInputStream(working); FileOutputStream output = new FileOutputStream(recovery)) {
                     byte[] buffer = new byte[8192];
                     int count;
                     while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
                 }
                 clearPending();
-                throw new IOException("Save DraStic chưa hợp lệ. Tệp đã được sao lưu và save chính vẫn dùng được.", malformed);
+                throw new IOException("Save của phiên chơi chưa hợp lệ. Tệp đã được sao lưu và save chính vẫn dùng được.", malformed);
             }
             if (!started.equals(DraSticGameFiles.hex(DraSticGameFiles.digest(fresh)))) {
                 File canonical = new File(romDir, name);
                 byte[] current = canonical.exists() ? DraSticGameFiles.readSave(new FileInputStream(canonical)) : null;
                 if (!Arrays.equals(current, fresh)) {
                     conflict = current != null && !started.equals(DraSticGameFiles.hex(DraSticGameFiles.digest(current)));
-                    if (conflict) backup(backupDir, fresh, "drastic-conflict");
+                    if (conflict) backup(backupDir, fresh, core + "-conflict");
                     else DraSticGameFiles.writeSave(canonical, fresh);
                 }
                 String account = preferences.getString("pending_cloud_account", null);
@@ -188,8 +221,8 @@ final class DraSticSession {
 
     private void clearPending() throws IOException {
         if (!preferences.edit().remove("pending_save").remove("pending_digest").remove("pending_cloud_account")
-                .remove("pending_cloud_continues").commit()) {
-            throw new IOException("Chưa đóng được phiên DraStic.");
+                .remove("pending_cloud_continues").remove("pending_melonds").commit()) {
+            throw new IOException("Chưa đóng được phiên chơi.");
         }
     }
 

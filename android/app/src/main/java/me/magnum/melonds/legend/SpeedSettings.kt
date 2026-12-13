@@ -8,50 +8,33 @@ enum class FastForwardSpeed(
     val prefValue: String,
     val label: String,
 ) {
-    SPEED_2X("2", "2x (120 FPS)"),
-    SPEED_3X("3", "3x (180 FPS)"),
-    SPEED_MAX("-1", "Max");
-
-    companion object {
-        fun fromPrefValue(value: String?): FastForwardSpeed? {
-            return entries.firstOrNull { it.prefValue == value }
-        }
-    }
+    SPEED_2X("2", "2×"),
+    SPEED_3X("3", "3×"),
 }
 
 object SpeedSettings {
     const val PREF_FAST_FORWARD_MULTIPLIER = "fast_forward_speed_multiplier"
     const val PREF_AUTO_FAST_FORWARD = "legend_auto_fast_forward"
 
-    const val DEFAULT_FAST_FORWARD_MULTIPLIER = "3"
     const val DEFAULT_AUTO_FAST_FORWARD = false
 
     fun ensureDefaults(context: Context) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        if (!prefs.contains(PREF_FAST_FORWARD_MULTIPLIER)) {
-            prefs.edit {
-                putString(PREF_FAST_FORWARD_MULTIPLIER, DEFAULT_FAST_FORWARD_MULTIPLIER)
-            }
+        if (FastForwardSpeed.entries.none { it.prefValue == prefs.getString(PREF_FAST_FORWARD_MULTIPLIER, null) }) {
+            setSpeed(context, FastForwardSpeed.SPEED_3X)
         }
     }
 
-    fun getRawMultiplier(context: Context): String {
+    fun getRawMultiplier(context: Context): String = getSelectedSpeed(context).prefValue
+
+    fun getSelectedSpeed(context: Context): FastForwardSpeed {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        return prefs.getString(PREF_FAST_FORWARD_MULTIPLIER, DEFAULT_FAST_FORWARD_MULTIPLIER)
-            ?: DEFAULT_FAST_FORWARD_MULTIPLIER
+        val raw = prefs.getString(PREF_FAST_FORWARD_MULTIPLIER, null)
+        return FastForwardSpeed.entries.firstOrNull { it.prefValue == raw }
+            ?: FastForwardSpeed.SPEED_3X
     }
 
-    fun getSelectedSpeed(context: Context): FastForwardSpeed? {
-        return FastForwardSpeed.fromPrefValue(getRawMultiplier(context))
-    }
-
-    fun getSpeedDisplayLabel(context: Context): String {
-        val raw = getRawMultiplier(context)
-        return FastForwardSpeed.fromPrefValue(raw)?.label ?: when (raw) {
-            "-1" -> "Max"
-            else -> "${raw}x"
-        }
-    }
+    fun getSpeedDisplayLabel(context: Context): String = getSelectedSpeed(context).label
 
     fun setSpeed(context: Context, speed: FastForwardSpeed) {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)

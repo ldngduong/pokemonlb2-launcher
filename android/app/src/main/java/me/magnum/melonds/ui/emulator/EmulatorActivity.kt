@@ -290,6 +290,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        (application as me.magnum.melonds.MelonDSApplication).initializeMelonDS()
         me.magnum.melonds.legend.ChipOptimizer.applyCoreOptimizations(this)
         handler = Handler(mainLooper)
         lifecycleOwnerProvider.setCurrentLifecycleOwner(this)

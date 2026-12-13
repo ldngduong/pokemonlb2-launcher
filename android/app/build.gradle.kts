@@ -1,8 +1,7 @@
-import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    alias(libs.plugins.android.application)
+    alias(libs.plugins.android.library)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.kotlin.parcelize)
@@ -12,93 +11,18 @@ plugins {
 }
 
 android {
-    signingConfigs {
-        create("release") {
-            val props = Properties().apply {
-                val file = rootProject.file("local.properties")
-                if (file.exists()) load(file.inputStream())
-            }
-            (props["MELONDS_KEYSTORE"] as String?)?.let { storeFile = file(it) }
-            storePassword = props["MELONDS_KEYSTORE_PASSWORD"] as String? ?: ""
-            keyAlias = props["MELONDS_KEY_ALIAS"] as String? ?: ""
-            keyPassword = props["MELONDS_KEY_PASSWORD"] as String? ?: ""
-        }
-    }
-
     namespace = "me.magnum.melonds"
     compileSdk = AppConfig.compileSdkVersion
-    ndkVersion = AppConfig.ndkVersion
     defaultConfig {
-        applicationId = "com.legendblack2.app"
         minSdk = AppConfig.minSdkVersion
-        targetSdk = AppConfig.targetSdkVersion
-        versionCode = AppConfig.versionCode
-        versionName = AppConfig.versionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
-        }
-        externalNativeBuild {
-            cmake {
-                cppFlags("-std=c++17 -Wno-write-strings")
-            }
-        }
+        consumerProguardFiles("proguard-rules.pro")
     }
     buildFeatures {
         viewBinding = true
         compose = true
     }
-    buildTypes {
-        getByName("release") {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile?.exists() == true) {
-                releaseSigning
-            } else {
-                signingConfigs.getByName("debug")
-            }
-        }
-        getByName("debug") {
-            applicationIdSuffix = ".dev"
-        }
-    }
-
-    flavorDimensions += listOf("version", "build")
-    productFlavors {
-        create("playStore") {
-            dimension = "version"
-            versionNameSuffix = " PS"
-        }
-        create("gitHub") {
-            dimension = "version"
-            isDefault = true
-            versionName = "1.0.2"
-            ndk {
-                // Add 32 bit support only on GitHub releases
-                abiFilters.add("armeabi-v7a")
-            }
-        }
-
-        create("prod") {
-            dimension = "build"
-            isDefault = true
-        }
-        create("nightly") {
-            dimension = "build"
-            applicationIdSuffix = ".nightly"
-            versionNameSuffix = " (NIGHTLY)"
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path = file("CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
     sourceSets {
-        // Adds exported schema location as test app assets.
         getByName("androidTest").assets.directories += "$projectDir/schemas"
     }
     compileOptions {
@@ -168,8 +92,6 @@ dependencies {
     implementation(libs.commons.compress)
     implementation(libs.xz)
 
-    "gitHubImplementation"(libs.retrofit)
-    "gitHubImplementation"(libs.retrofit.converter.kotlinx)
 
     ksp(libs.hilt.compiler)
     ksp(libs.hilt.compiler.android)

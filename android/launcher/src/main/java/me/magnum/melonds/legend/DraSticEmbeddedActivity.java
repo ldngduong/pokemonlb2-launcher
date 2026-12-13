@@ -25,9 +25,12 @@ import android.os.Bundle;
 import android.os.FileObserver;
 import android.text.format.DateUtils;
 import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -50,7 +53,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import me.magnum.melonds.R;
+import me.magnum.melonds.launcher.R;
 
 public final class DraSticEmbeddedActivity extends Activity implements InputManager.InputDeviceListener {
     private static final int TOUCH = 1 << 31;
@@ -75,7 +78,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private EmbeddedRelay relay;
     private final Object frames = new Object();
     private long config = RAW_SAVE | SOUND | 32L | DEFAULT_AUDIO_LATENCY | (4L << 16);
-    private boolean doubleSpeed;
+    private int fastForwardFps;
     private Screens screens;
     private GLSurfaceView surface;
     private DraSticVideo video;
@@ -88,6 +91,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private boolean useJoystick;
     private boolean soundEnabled;
     private boolean fullPortraitTouchscreen;
+    private boolean largeLandscapeControls;
     private boolean alwaysShowTouchControls;
     private int activeControllerId = -1;
     private boolean stateInProgress;
@@ -138,6 +142,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         useJoystick = getPreferences(MODE_PRIVATE).getBoolean("virtual_joystick", false);
         soundEnabled = getPreferences(MODE_PRIVATE).getBoolean("game_sound", true);
         fullPortraitTouchscreen = getPreferences(MODE_PRIVATE).getBoolean("full_portrait_touchscreen", false);
+        largeLandscapeControls = getPreferences(MODE_PRIVATE).getBoolean("large_landscape_controls", false);
         alwaysShowTouchControls = getPreferences(MODE_PRIVATE).getBoolean("always_show_touch_controls", false);
         shellColor = ShellColor.KYUREM;
         for (ShellColor color : ShellColor.values()) {
@@ -145,11 +150,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
         String speed = getIntent().getStringExtra(DraSticSession.SPEED);
         if ("2".equals(speed)) {
-            doubleSpeed = true;
+            fastForwardFps = 120;
             config |= 2L << 12;
-        } else if ("-1".equals(speed)) {
-            config |= 5L << 12;
         } else {
+            fastForwardFps = 180;
             config |= 3L << 12;
         }
         if (getIntent().getBooleanExtra(DraSticSession.AUTO_FAST_FORWARD, false)) config |= FAST_FORWARD;
@@ -186,20 +190,30 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             String cloudAccount = getIntent().getStringExtra(DraSticSession.CLOUD_ACCOUNT);
             String cloudBaseline = getIntent().getStringExtra(DraSticSession.CLOUD_BASELINE);
             boolean continuesCloudSave = getIntent().getBooleanExtra(DraSticSession.CLOUD_CONTINUES, true);
-            BatterySaveWatcher battery = cloudAccount == null ? null : new BatterySaveWatcher(this, cloudAccount, cloudBaseline, continuesCloudSave);
+            BatterySaveWatcher battery = cloudAccount == null ? null
+                    : new BatterySaveWatcher(this, cloudAccount, cloudBaseline, continuesCloudSave,
+                            DraSticSession.workingSave(this, false));
             running = true;
             surface = new GLSurfaceView(this);
             surface.setEGLContextClientVersion(2);
             surface.setPreserveEGLContextOnPause(true);
             video = new DraSticVideo(frames, () -> running);
             surface.setRenderer(video);
+            surface.getHolder().addCallback(new SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(SurfaceHolder holder) {
+                    updatePresentationRate();
+                }
+                @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+                @Override public void surfaceDestroyed(SurfaceHolder holder) {}
+            });
             screens = new Screens();
             FrameLayout game = new FrameLayout(this);
             game.addView(surface);
             game.addView(screens);
             ViewCompat.setOnApplyWindowInsetsListener(game, (view, insets) -> {
                 screens.setSafeArea(insets.getInsets(WindowInsetsCompat.Type.displayCutout()
-                        | WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.mandatorySystemGestures()));
+                        | WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.mandatorySystemGestures()),
+                        insets.getInsets(WindowInsetsCompat.Type.displayCutout()));
                 return insets;
             });
             setContentView(game);
@@ -337,7 +351,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         new AlertDialog.Builder(this).setTitle("Menu")
                 .setItems(new String[]{"Lưu trạng thái", "Tải trạng thái",
                         soundEnabled ? "Tiếng game · Bật" : "Tiếng game · Tắt",
-                        "Nút cảm ứng", "Bố cục màn dọc", "Giao diện",
+                        "Nút cảm ứng", "Bố cục màn ngang", "Bố cục màn dọc", "Giao diện",
                         useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
                         "Thoát về launcher"}, (dialog, choice) -> {
                     switch (choice) {
@@ -345,10 +359,11 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         case 1: chooseSavestate(false); break;
                         case 2: toggleSound(); break;
                         case 3: chooseTouchControls(); break;
-                        case 4: choosePortraitLayout(); break;
-                        case 5: chooseShellColor(); break;
-                        case 6: chooseDirectionControl(); break;
-                        case 7: confirmExit(); break;
+                        case 4: chooseLandscapeLayout(); break;
+                        case 5: choosePortraitLayout(); break;
+                        case 6: chooseShellColor(); break;
+                        case 7: chooseDirectionControl(); break;
+                        case 8: confirmExit(); break;
                     }
                 }).show();
     }
@@ -386,6 +401,18 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     fullPortraitTouchscreen = choice == 1;
                     getPreferences(MODE_PRIVATE).edit()
                             .putBoolean("full_portrait_touchscreen", fullPortraitTouchscreen).apply();
+                    screens.layoutControls(screens.getWidth(), screens.getHeight());
+                    dialog.dismiss();
+                }).setNegativeButton("Đóng", null).show();
+    }
+
+    private void chooseLandscapeLayout() {
+        new AlertDialog.Builder(this).setTitle("Bố cục màn ngang")
+                .setSingleChoiceItems(new String[]{"Màn chính lớn", "Hai màn bằng nhau · Nút lớn"},
+                        largeLandscapeControls ? 1 : 0, (dialog, choice) -> {
+                    largeLandscapeControls = choice == 1;
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean("large_landscape_controls", largeLandscapeControls).apply();
                     screens.layoutControls(screens.getWidth(), screens.getHeight());
                     dialog.dismiss();
                 }).setNegativeButton("Đóng", null).show();
@@ -541,27 +568,41 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void updatePresentationRate() {
-        if (screens == null || surface == null || screens.getDisplay() == null) return;
-        // Use a whole number of emulated frames per display refresh at 2× and 3×.
-        float requested = doubleSpeed && (config & FAST_FORWARD) != 0 ? 120f : 60f;
-        float supported = 0f;
-        for (android.view.Display.Mode mode : screens.getDisplay().getSupportedModes()) {
-            float rate = mode.getRefreshRate();
-            if (Math.abs(rate - requested) < 1f) {
-                supported = rate;
+        if (surface == null) return;
+        Display display = surface.getDisplay();
+        if (display == null) return;
+        Display.Mode current = display.getMode();
+        Display.Mode[] modes = display.getSupportedModes();
+        float[] rates = new float[modes.length];
+        for (int i = 0; i < modes.length; i++) {
+            Display.Mode mode = modes[i];
+            if (sameResolution(mode, current)) rates[i] = mode.getRefreshRate();
+        }
+        int target = (config & FAST_FORWARD) == 0 ? 60 : fastForwardFps;
+        float requested = DisplayCadence.select(target, rates);
+        if (Build.VERSION.SDK_INT >= 30) {
+            Surface gameSurface = surface.getHolder().getSurface();
+            if (gameSurface.isValid()) {
+                gameSurface.setFrameRate(requested, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            }
+        }
+        // Also set the window mode for devices that ignore the Surface vote.
+        int modeId = 0;
+        for (Display.Mode mode : modes) {
+            if (sameResolution(mode, current) && Math.abs(mode.getRefreshRate() - requested) < 0.1f) {
+                modeId = mode.getModeId();
                 break;
             }
         }
-        if (supported == 0f && requested == 120f) supported = 60f;
-        if (Build.VERSION.SDK_INT >= 35) {
-            surface.setRequestedFrameRate(supported);
-        } else {
-            WindowManager.LayoutParams params = getWindow().getAttributes();
-            if (params.preferredRefreshRate != supported) {
-                params.preferredRefreshRate = supported;
-                getWindow().setAttributes(params);
-            }
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        if (params.preferredDisplayModeId != modeId) {
+            params.preferredDisplayModeId = modeId;
+            getWindow().setAttributes(params);
         }
+    }
+
+    private static boolean sameResolution(Display.Mode a, Display.Mode b) {
+        return a.getPhysicalWidth() == b.getPhysicalWidth() && a.getPhysicalHeight() == b.getPhysicalHeight();
     }
 
     private void applyInput() {
@@ -643,14 +684,21 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private final int[] captured = new int[32];
         private final RectF directionPad = new RectF();
         private final RectF bezel = new RectF();
+        private final RectF buttonFace = new RectF();
+        private final Shader[] consoleFaces = new Shader[16];
+        private final Shader[] consolePressedFaces = new Shader[16];
         private final Rect artworkCrop = new Rect();
         private final RectF artworkBounds = new RectF();
         private final Paint artworkPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Path cross = new Path();
         private final Path icon = new Path();
         private Shader shell;
+        private Shader consoleBezel;
+        private Shader consoleDirectionFace;
         private Bitmap kyuremArtwork;
+        private boolean landscapeArtwork;
         private Insets safeArea = Insets.NONE;
+        private Insets displayCutout = Insets.NONE;
         private CornerPathEffect crossCorners;
         private int heldActions;
         private int hovered = -1;
@@ -662,6 +710,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private float stickY;
         private boolean controllerLayout;
         private boolean overlayControls;
+        private boolean consoleLayout;
 
         Screens() {
             super(DraSticEmbeddedActivity.this);
@@ -682,22 +731,29 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             layoutControls(getWidth(), getHeight());
         }
 
-        void setSafeArea(Insets insets) {
-            if (safeArea.equals(insets)) return;
+        void setSafeArea(Insets insets, Insets cutout) {
+            if (safeArea.equals(insets) && displayCutout.equals(cutout)) return;
             safeArea = insets;
+            displayCutout = cutout;
             layoutControls(getWidth(), getHeight());
         }
 
         private void layoutControls(int w, int h) {
             boolean landscape = w > h;
-            if (!landscape) {
+            consoleLayout = landscape && largeLandscapeControls && !controllerLayout;
+            if (!landscape || consoleLayout) {
                 w -= safeArea.left + safeArea.right;
-                h -= safeArea.top + safeArea.bottom;
+                h -= (consoleLayout ? displayCutout.top : safeArea.top) + safeArea.bottom;
             }
             if (w <= 0 || h <= 0) return;
             clearControls();
-            overlayControls = landscape;
+            overlayControls = landscape && !consoleLayout;
             int gap = Math.max(2, Math.round(Math.min(w, h) * 0.009f));
+            if (consoleLayout) {
+                layoutConsoleControls(w, h, gap);
+                applySafeAreaToLayout();
+                return;
+            }
             if (landscape) {
                 unit = Math.min(w * 0.069f, h * 0.104f);
                 layoutLandscapeScreens(w, h, gap);
@@ -730,14 +786,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             }
             float center = landscape ? h * 0.74f : top + space * 0.57f;
             float leftPad = landscape ? upperScreen.left + unit * 1.75f : w * 0.24f;
-            float rightPad = landscape ? (lowerScreen.left + w - safeArea.right) * 0.5f : w - leftPad;
-            directionPad.set(leftPad - unit * 1.6f, center - unit * 1.6f, leftPad + unit * 1.6f, center + unit * 1.6f);
-            makeCross(leftPad, center);
-            for (int key = 4; key <= 7; key++) {
-                float dx = key == 4 ? unit : key == 5 ? -unit : 0;
-                float dy = key == 6 ? -unit : key == 7 ? unit : 0;
-                place(key, leftPad + dx, center + dy, unit * 0.58f, unit * 0.58f);
-            }
+            float rightPad = landscape ? lowerScreen.exactCenterX() : w - leftPad;
+            placeDirectionPad(leftPad, center);
             float faceCenter = center;
             faceUnit = unit;
             if (landscape) {
@@ -745,15 +795,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 float controlBottom = h - Math.max(gap, safeArea.bottom);
                 faceCenter = (controlTop + controlBottom) / 2;
                 float fullDiameter = 2 * (FACE_SPACING + OVERLAY_FACE_HIT_RADIUS);
-                float centerWidth = (w - safeArea.right - lowerScreen.left) * 0.54f;
+                float centerWidth = landscapeControlWidth(w) * 0.54f;
                 faceUnit = Math.min(unit, Math.min(centerWidth, controlBottom - controlTop) / fullDiameter);
             }
-            float face = faceUnit * FACE_SPACING;
-            float radius = faceUnit * 0.61f;
-            place(0, rightPad + face, faceCenter, radius, radius);
-            place(1, rightPad, faceCenter + face, radius, radius);
-            place(10, rightPad, faceCenter - face, radius, radius);
-            place(11, rightPad - face, faceCenter, radius, radius);
+            placeFaceButtons(rightPad, faceCenter);
             if (landscape) {
                 layoutLandscapeActions(w, h, gap);
             } else {
@@ -774,8 +819,67 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 place(SPEED_BUTTON, w * 0.392f, row, toolHalf, rowHeight);
                 place(MENU_BUTTON, w * 0.608f, row, toolHalf, rowHeight);
             }
-            crossCorners = new CornerPathEffect(unit * 0.13f);
             applySafeAreaToLayout();
+        }
+
+        private void layoutConsoleControls(int width, int height, int gap) {
+            int rail = Math.round(Math.min(width * 0.076f, height * 0.15f));
+            int screenHeight = Math.min(Math.round(height * 0.62f), (width - 2 * rail - gap) * 3 / 8);
+            int screenWidth = screenHeight * 4 / 3;
+            int left = (width - 2 * screenWidth - gap) / 2;
+            upperScreen.set(left, gap, left + screenWidth, gap + screenHeight);
+            int touchLeft = upperScreen.right + gap;
+            lowerScreen.set(touchLeft, gap, touchLeft + screenWidth, gap + screenHeight);
+
+            float deckTop = lowerScreen.bottom;
+            float deckHeight = height - deckTop;
+            unit = Math.min(width * 0.092f, (deckHeight - 2 * gap) / 3.65f);
+            faceUnit = unit;
+            float centerY = deckTop + deckHeight * 0.50f;
+            placeDirectionPad(width * 0.175f, centerY);
+            placeFaceButtons(width * 0.825f, centerY);
+
+            float sideHalf = Math.min(left * 0.40f, unit * 0.75f);
+            float shoulderX = left - sideHalf - Math.min(left * 0.11f, unit * 0.18f);
+            float shoulderY = gap + screenHeight * 0.68f;
+            float shoulderHalf = screenHeight * 0.31f;
+            place(9, shoulderX, shoulderY, sideHalf, shoulderHalf);
+            place(8, width - shoulderX, shoulderY, sideHalf, shoulderHalf);
+
+            float utilityY = deckTop + deckHeight * 0.76f;
+            float utilityHalf = Math.min(width * 0.052f, unit * 0.87f);
+            float utilityHalfHeight = unit * 0.34f;
+            place(2, width * 0.35f, utilityY, utilityHalf, utilityHalfHeight);
+            place(MENU_BUTTON, width * 0.50f, utilityY, unit * 0.58f, utilityHalfHeight);
+            place(3, width * 0.65f, utilityY, utilityHalf, utilityHalfHeight);
+            float railTop = Math.max(gap, safeArea.top - displayCutout.top);
+            float railBottom = shoulderY - shoulderHalf - gap;
+            if (railBottom - railTop >= unit * 0.84f) {
+                place(SPEED_BUTTON, width - shoulderX, (railTop + railBottom) * 0.5f, sideHalf, unit * 0.42f);
+            } else {
+                place(SPEED_BUTTON, width * 0.50f, deckTop + deckHeight * 0.25f, utilityHalf, utilityHalfHeight);
+            }
+        }
+
+        private void placeDirectionPad(float x, float y) {
+            float half = unit * 1.6f;
+            directionPad.set(x - half, y - half, x + half, y + half);
+            makeCross(x, y);
+            crossCorners = new CornerPathEffect(unit * 0.13f);
+            float keyHalf = unit * 0.58f;
+            place(4, x + unit, y, keyHalf, keyHalf);
+            place(5, x - unit, y, keyHalf, keyHalf);
+            place(6, x, y - unit, keyHalf, keyHalf);
+            place(7, x, y + unit, keyHalf, keyHalf);
+        }
+
+        private void placeFaceButtons(float x, float y) {
+            float offset = faceUnit * (consoleLayout ? 1.08f : FACE_SPACING);
+            float radius = faceUnit * (consoleLayout ? 0.69f : 0.61f);
+            place(0, x + offset, y, radius, radius);
+            place(1, x, y + offset, radius, radius);
+            place(10, x, y - offset, radius, radius);
+            place(11, x - offset, y, radius, radius);
         }
 
         private void applySafeAreaToLayout() {
@@ -783,7 +887,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 if (!controllerLayout) keepLandscapeControlsClear();
             } else {
                 int x = safeArea.left;
-                int y = safeArea.top;
+                int y = consoleLayout ? displayCutout.top : safeArea.top;
                 upperScreen.offset(x, y);
                 lowerScreen.offset(x, y);
                 if (!controllerLayout) {
@@ -847,12 +951,20 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             lowerScreen.set(touchLeft, 0, touchLeft + touchWidth, touchHeight);
         }
 
+        private float landscapeControlWidth(int width) {
+            float center = lowerScreen.exactCenterX();
+            float safeLeft = Math.max(lowerScreen.left, safeArea.left);
+            float safeRight = Math.min(lowerScreen.right, width - safeArea.right);
+            return Math.max(0f, 2 * Math.min(center - safeLeft, safeRight - center));
+        }
+
         private void layoutLandscapeActions(int width, int height, int gap) {
             float top = lowerScreen.bottom + gap;
             float space = height - Math.max(gap, safeArea.bottom) - top;
-            float column = width - safeArea.right - lowerScreen.left;
-            float left = lowerScreen.left + column * 0.12f;
-            float right = width - safeArea.right - column * 0.12f;
+            float column = landscapeControlWidth(width);
+            float center = lowerScreen.exactCenterX();
+            float left = center - column * 0.38f;
+            float right = center + column * 0.38f;
             float halfWidth = column * 0.097f;
             float halfHeight = Math.min(unit * 0.35f, space * 0.12f);
             place(9, left, top + space * 0.20f, halfWidth, halfHeight);
@@ -870,19 +982,44 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             int highlight = mix(base, Color.WHITE, light ? 0.06f : 0.11f);
             shell = new LinearGradient(0, 0, getWidth() * 0.22f, Math.max(1, getHeight()),
                     new int[]{rim, base, highlight, rim}, new float[]{0, 0.34f, 0.78f, 1}, Shader.TileMode.CLAMP);
+            if (consoleLayout) updateConsolePalette();
             if (shellColor == ShellColor.KYUREM) layoutKyuremArtwork();
             invalidate();
         }
 
+        private void updateConsolePalette() {
+            int raised = mix(MATTE, Color.WHITE, 0.14f);
+            int edge = mix(MATTE, Color.BLACK, 0.35f);
+            consoleBezel = consoleGradient(upperScreen.top - unit * 0.09f, upperScreen.bottom,
+                    raised, MATTE, INK);
+            consoleDirectionFace = consoleGradient(directionPad.top, directionPad.bottom, raised, MATTE, edge);
+            int accent = shellColor.accent;
+            float inset = unit * 0.045f;
+            for (int id = 0; id < buttons.length; id++) {
+                if (id >= 4 && id <= 7 || buttons[id].isEmpty()) continue;
+                RectF button = buttons[id];
+                consoleFaces[id] = consoleGradient(button.top + inset, button.bottom - inset, raised, MATTE, edge);
+                consolePressedFaces[id] = consoleGradient(button.top + inset, button.bottom - inset,
+                        mix(accent, Color.WHITE, 0.12f), accent, mix(accent, Color.BLACK, 0.23f));
+            }
+        }
+
+        private Shader consoleGradient(float top, float bottom, int rim, int face, int edge) {
+            return new LinearGradient(0f, top, 0f, bottom, new int[]{rim, face, edge},
+                    new float[]{0f, 0.28f, 1f}, Shader.TileMode.CLAMP);
+        }
+
         private void layoutKyuremArtwork() {
-            if (kyuremArtwork == null) {
-                kyuremArtwork = BitmapFactory.decodeResource(getResources(), R.drawable.wallpaper_portrait);
+            if (kyuremArtwork == null || landscapeArtwork != consoleLayout) {
+                landscapeArtwork = consoleLayout;
+                int artwork = landscapeArtwork ? R.drawable.wallpaper_landscape : R.drawable.wallpaper_portrait;
+                kyuremArtwork = BitmapFactory.decodeResource(getResources(), artwork);
             }
             if (kyuremArtwork == null) return;
             int width = getWidth();
             int height = getHeight();
             artworkBounds.set(overlayControls ? lowerScreen.left : 0,
-                    lowerScreen.bottom - height * 0.08f, width, height);
+                    consoleLayout ? 0 : lowerScreen.bottom - height * 0.08f, width, height);
             if (artworkBounds.isEmpty()) return;
             int imageWidth = kyuremArtwork.getWidth();
             int imageHeight = kyuremArtwork.getHeight();
@@ -890,7 +1027,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             int cropWidth = Math.min(imageWidth, Math.round(artworkBounds.width() / scale));
             int cropHeight = Math.min(imageHeight, Math.round(artworkBounds.height() / scale));
             int x = (imageWidth - cropWidth) / 2;
-            int y = (imageHeight - cropHeight) / 4;
+            int y = (imageHeight - cropHeight) / (landscapeArtwork ? 2 : 4);
             artworkCrop.set(x, y, x + cropWidth, y + cropHeight);
         }
 
@@ -941,11 +1078,15 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             paint.setShader(null);
             if (shellColor == ShellColor.KYUREM && kyuremArtwork != null && !artworkBounds.isEmpty()) {
                 canvas.drawBitmap(kyuremArtwork, artworkCrop, artworkBounds, artworkPaint);
-                paint.setColor(0x7308101b);
+                paint.setColor(consoleLayout ? 0x9708101b : 0x7308101b);
                 canvas.drawRect(artworkBounds, paint);
             }
-            drawBezel(canvas, upperScreen);
-            drawBezel(canvas, lowerScreen);
+            if (consoleLayout) {
+                drawConsoleBezel(canvas);
+            } else {
+                drawBezel(canvas, upperScreen);
+                drawBezel(canvas, lowerScreen);
+            }
             canvas.restore();
             paint.setTextAlign(Paint.Align.CENTER);
             if (controllerLayout) {
@@ -979,13 +1120,44 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             canvas.drawRoundRect(bezel, trim, trim, paint);
         }
 
+        private void drawConsoleBezel(Canvas canvas) {
+            float trim = unit * 0.085f;
+            bezel.set(upperScreen.left, upperScreen.top, lowerScreen.right, lowerScreen.bottom);
+            bezel.inset(-trim, -trim);
+            paint.setColor(INK);
+            applyKeyShadow(false);
+            canvas.drawRoundRect(bezel, trim, trim, paint);
+            paint.clearShadowLayer();
+            bezel.inset(trim * 0.20f, trim * 0.20f);
+            paint.setShader(consoleBezel);
+            canvas.drawRoundRect(bezel, trim, trim, paint);
+            paint.setShader(null);
+
+            paint.setColor(INK);
+            bezel.set(upperScreen);
+            bezel.inset(-trim * 0.32f, -trim * 0.32f);
+            canvas.drawRect(bezel, paint);
+            bezel.set(lowerScreen);
+            bezel.inset(-trim * 0.32f, -trim * 0.32f);
+            canvas.drawRect(bezel, paint);
+        }
+
         private void drawDirections(Canvas canvas) {
             paint.setPathEffect(crossCorners);
             paint.setColor(MATTE);
             if (overlayControls) paint.setAlpha(76);
             applyKeyShadow(overlayControls);
+            if (consoleLayout) paint.setShader(consoleDirectionFace);
             canvas.drawPath(cross, paint);
+            paint.setShader(null);
             paint.clearShadowLayer();
+            if (consoleLayout) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(unit * 0.026f);
+                paint.setColor(INK);
+                canvas.drawPath(cross, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
             paint.setPathEffect(null);
             for (int key = 4; key <= 7; key++) {
                 RectF direction = buttons[key];
@@ -1016,7 +1188,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             paint.setColor(MATTE);
             if (overlayControls) paint.setAlpha(76);
             applyKeyShadow(overlayControls);
+            if (consoleLayout) paint.setShader(consoleDirectionFace);
             canvas.drawCircle(x, y, unit * 1.44f, paint);
+            paint.setShader(null);
             paint.clearShadowLayer();
             boolean moved = (virtualPad & 0xf0) != 0;
             paint.setColor(moved ? shellColor.accent : TEXT);
@@ -1031,18 +1205,28 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             boolean translucent = (overlayControls && round)
                     || (controllerLayout && id == MENU_BUTTON && bounds.intersects(
                             upperScreen.left, upperScreen.top, upperScreen.right, upperScreen.bottom));
-            paint.setColor(highlighted ? shellColor.accent : MATTE);
+            paint.setColor(consoleLayout ? INK : highlighted ? shellColor.accent : MATTE);
             if (translucent) paint.setAlpha(highlighted ? 140 : 76);
             applyKeyShadow(translucent);
             drawCap(canvas, id, bounds, radius);
             paint.clearShadowLayer();
+            if (consoleLayout) {
+                float inset = unit * 0.045f;
+                buttonFace.set(bounds);
+                buttonFace.inset(inset, inset);
+                paint.setShader(highlighted ? consolePressedFaces[id] : consoleFaces[id]);
+                drawCap(canvas, id, buttonFace, Math.max(0f, radius - inset));
+                paint.setShader(null);
+            }
             paint.setColor(highlighted ? textOn(shellColor.accent) : TEXT);
             if (translucent && !highlighted) paint.setAlpha(176);
             if (label == null) {
                 drawUtilitySymbol(canvas, id, bounds, highlighted);
                 return;
             }
-            paint.setTextSize(Math.min(bounds.height() * 0.49f, bounds.width() / (label.length() * 0.64f)));
+            float textSize = Math.min(bounds.height() * 0.49f, bounds.width() / (label.length() * 0.64f));
+            if (consoleLayout && (id == 8 || id == 9)) textSize = Math.min(textSize, unit * 0.62f);
+            paint.setTextSize(textSize);
             canvas.drawText(label, bounds.centerX(), bounds.centerY()
                     - (paint.ascent() + paint.descent()) / 2, paint);
         }
@@ -1058,6 +1242,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 canvas.drawRoundRect(bounds, radius, radius, paint);
                 return;
             }
+            if (consoleLayout) radius = Math.min(radius, bounds.width() * 0.28f);
             Arrays.fill(shoulderRadii, 0);
             if (id == 9) Arrays.fill(shoulderRadii, 2, 6, radius);
             else {
@@ -1144,6 +1329,11 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 captured[id] = -1;
                 if (id == stylusId) stylusId = -1;
             }
+            int previousPad = virtualPad;
+            int previousTouch = touch;
+            int previousActions = heldActions;
+            float previousStickX = stickX;
+            float previousStickY = stickY;
             virtualPad = 0;
             touch = 0;
             heldActions = 0;
@@ -1168,8 +1358,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     heldActions |= 1 << control;
                 }
             }
-            applyInput();
-            invalidate();
+            if (virtualPad != previousPad || touch != previousTouch) applyInput();
+            if (virtualPad != previousPad || heldActions != previousActions
+                    || stickX != previousStickX || stickY != previousStickY) invalidate();
             if (released == SPEED_BUTTON && buttons[released].contains(x, y)) toggleFastForward();
             if (released == MENU_BUTTON && buttons[released].contains(x, y)) onBackPressed();
             return true;
@@ -1194,7 +1385,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             }
             // Use the closest face button for touches near its edge. The narrow area
             // between buttons must never fall through to the virtual DS stylus.
-            float limit = faceUnit * (overlayControls ? OVERLAY_FACE_HIT_RADIUS : 0.69f);
+            float limit = faceUnit * (overlayControls ? OVERLAY_FACE_HIT_RADIUS : consoleLayout ? 0.74f : 0.69f);
             float bestDistance = limit * limit;
             int closest = -1;
             for (int key : FACE_KEYS) {

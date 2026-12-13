@@ -12,6 +12,7 @@ class SramProvider(
 
     @Throws(SramLoadException::class)
     fun getSramForRom(rom: Rom): Uri {
+        rom.batterySaveOverride?.let { return it }
         val rootDirUri = settingsRepository.getSaveFileDirectory(rom)
 
         val rootDocument = uriHandler.getUriTreeDocument(rootDirUri) ?: throw SramLoadException("Cannot create root document: $rootDirUri")

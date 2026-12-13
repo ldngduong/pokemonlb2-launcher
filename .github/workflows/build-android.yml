@@ -59,8 +59,9 @@ jobs:
             echo "MELONDS_KEY_ALIAS=melonds"
             echo "MELONDS_KEY_PASSWORD=$MELONDS_KEYSTORE_PASSWORD"
           } >> local.properties
+          curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/ldngduong/pokemonlb2-launcher/releases/download/v1.0.2/PokemonLegendBlack2-Android.apk -o "$RUNNER_TEMP/melonds.apk"
           chmod +x ./gradlew
-          ./gradlew :launcher:assembleRelease "-PlegendDrasticApk=$RUNNER_TEMP/drastic.apk" "-PlegendDrasticArm32Apk=$RUNNER_TEMP/drastic-arm32.apk" --no-daemon
+          ./gradlew :launcher:assembleRelease "-PlegendDrasticApk=$RUNNER_TEMP/drastic.apk" "-PlegendDrasticArm32Apk=$RUNNER_TEMP/drastic-arm32.apk" "-PlegendMelonApk=$RUNNER_TEMP/melonds.apk" --no-daemon
 
       - name: Prepare Release APK
         if: inputs.draft_id == ''

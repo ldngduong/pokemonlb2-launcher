@@ -26,7 +26,8 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import me.magnum.melonds.R
+import me.magnum.melonds.launcher.R
+import android.app.ActivityManager
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -62,6 +63,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     private lateinit var btnSettingsCloseX: TextView
     private var settingsOnSpeed = false
     private lateinit var btnSetFfSpeed: Button
+    private lateinit var btnSetCore: Button
     private lateinit var btnSetAutoFf: Button
     private lateinit var btnSetOpenFolder: Button
     private lateinit var btnSetSyncSave: Button
@@ -234,6 +236,7 @@ class LegendLauncherActivity : AppCompatActivity() {
 
         btnSettingsCloseX = findViewById(R.id.btnSettingsCloseX)
         btnSetFfSpeed = findViewById(R.id.btnSetFfSpeed)
+        btnSetCore = findViewById(R.id.btnSetCore)
         btnSetAutoFf = findViewById(R.id.btnSetAutoFf)
         btnSetOpenFolder = findViewById(R.id.btnSetOpenFolder)
         btnSetSyncSave = findViewById(R.id.btnSetSyncSave)
@@ -325,6 +328,18 @@ class LegendLauncherActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnSettingsSaveTab).setOnClickListener { selectSettingsTab(false) }
         findViewById<View>(R.id.btnSettingsSpeedTab).setOnClickListener { selectSettingsTab(true) }
         btnSetFfSpeed.setOnClickListener { showSpeedDropdownMenu(it) }
+        refreshCoreControl()
+        btnSetCore.setOnClickListener {
+            val popup = PopupMenu(this, it)
+            popup.menu.add(0, 0, 0, "DraStic")
+            popup.menu.add(0, 1, 1, "melonDS").isEnabled = supportsMelonDS()
+            popup.setOnMenuItemClickListener { item ->
+                getPreferences(MODE_PRIVATE).edit().putBoolean("melon_core", item.itemId == 1).apply()
+                refreshCoreControl()
+                true
+            }
+            popup.show()
+        }
         btnSetAutoFf.setOnClickListener {
             val next = !SpeedSettings.isAutoFastForwardEnabled(this)
             SpeedSettings.setAutoFastForwardEnabled(this, next)
@@ -544,6 +559,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     }
 
     private fun refreshSpeedControls() {
+        refreshCoreControl()
         btnSetFfSpeed.text = SpeedSettings.getSpeedDisplayLabel(this)
         val autoOn = SpeedSettings.isAutoFastForwardEnabled(this)
         btnSetAutoFf.text = if (autoOn) "BẬT" else "TẮT"
@@ -553,6 +569,10 @@ class LegendLauncherActivity : AppCompatActivity() {
         btnSetAutoFf.setTextColor(
             if (autoOn) Color.parseColor("#111111") else Color.parseColor("#BBBBBB")
         )
+    }
+
+    private fun refreshCoreControl() {
+        btnSetCore.text = if (useMelonCore()) "Lõi · melonDS" else "Lõi · DraStic"
     }
 
     private fun showSpeedDropdownMenu(anchor: View) {
@@ -598,6 +618,12 @@ class LegendLauncherActivity : AppCompatActivity() {
         openModalCard(cardConfirm)
     }
 
+    private fun supportsMelonDS() =
+        (getSystemService(ActivityManager::class.java)?.deviceConfigurationInfo?.reqGlEsVersion ?: 0) >= 0x30000
+
+    private fun useMelonCore() = getPreferences(MODE_PRIVATE).getBoolean("melon_core", false) &&
+        supportsMelonDS()
+
     private fun onClickPlay() {
         if (isOverlayOpen || drasticBusy.get()) return
         afterDrasticSave { playGame() }
@@ -613,7 +639,8 @@ class LegendLauncherActivity : AppCompatActivity() {
         detectAndSyncSave(romFile)
         val speed = SpeedSettings.getRawMultiplier(this)
         val autoFastForward = SpeedSettings.isAutoFastForwardEnabled(this)
-        runDrasticWork({ drastic.prepare(romFile, romDir, backupDir, speed, autoFastForward) }) { open ->
+        val melon = useMelonCore()
+        runDrasticWork({ drastic.prepare(romFile, romDir, backupDir, speed, autoFastForward, melon) }) { open ->
             launchDrastic.launch(open)
         }
     }
@@ -761,7 +788,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                 result.onSuccess(success).onFailure { error ->
                     showDarkDialog(
                         title = "DRASTIC",
-                        body = error.localizedMessage ?: "Không thể chuẩn bị DraStic.",
+                        body = error.localizedMessage ?: "Không thể chuẩn bị phiên chơi.",
                         primaryText = "ĐÓNG",
                         secondaryText = null
                     ) {}

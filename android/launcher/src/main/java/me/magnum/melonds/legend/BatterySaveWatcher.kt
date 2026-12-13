@@ -7,11 +7,10 @@ import java.io.FileInputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Observes the battery file written by DraStic, independently of emulator save states. */
+/** Observes the battery file written by the active core, independently of emulator save states. */
 internal class BatterySaveWatcher(context: Context, private val account: String, baseline: String,
-                                  private val continuesCloudSave: Boolean) {
+                                  private val continuesCloudSave: Boolean, private val file: File) {
     private val cloud = CloudSave(context)
-    private val file = File(DraSticSession.dataDirectory(context), "backup/legend.sav")
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private var lastQueued = baseline
     private var candidate = ""
@@ -22,7 +21,7 @@ internal class BatterySaveWatcher(context: Context, private val account: String,
             try {
                 inspect()
             } catch (error: Exception) {
-                // DraStic may be replacing the file. Only retry a newly stable image.
+                // The core may be replacing the file. Only retry a newly stable image.
                 candidate = ""
                 stableSignature = null
                 Log.d("LegendCloudSave", "Battery snapshot not ready", error)

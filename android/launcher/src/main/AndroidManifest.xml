@@ -5,6 +5,7 @@
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
     <application
+        android:name="me.magnum.melonds.legend.LegendApplication"
         android:allowBackup="true"
         android:appCategory="game"
         android:dataExtractionRules="@xml/cloud_backup_rules"
@@ -15,7 +16,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.LegendLauncher">
         <activity
-            android:name=".legend.LegendLauncherActivity"
+            android:name="me.magnum.melonds.legend.LegendLauncherActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTop">
@@ -31,7 +32,7 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".legend.DraSticEmbeddedActivity"
+            android:name="me.magnum.melonds.legend.DraSticEmbeddedActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />

@@ -4,10 +4,44 @@ import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.hilt.android)
+    alias(libs.plugins.ksp)
 }
 
 val vendorApk = providers.gradleProperty("legendDrasticApk").map { file(it) }
 val vendorArm32Apk = providers.gradleProperty("legendDrasticArm32Apk").map { file(it) }
+val melonApk = providers.gradleProperty("legendMelonApk").map { file(it) }
+val melonFiles = layout.buildDirectory.dir("generated/melonds")
+val prepareMelon = tasks.register("prepareMelon") {
+    inputs.file(melonApk).optional()
+    outputs.dir(melonFiles)
+    doLast {
+        val priorRelease = melonApk.orNull ?: error("Pass -PlegendMelonApk=<launcher v1.0.2 Android APK>.")
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        priorRelease.inputStream().buffered().use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                sha256.update(buffer, 0, count)
+            }
+        }
+        require(sha256.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) } ==
+                "065914e0b5605b6bcb73afa7ebeaa86a2fefbcf3e0d5fc3f69e40a7d116a9051") {
+            "Unexpected melonDS source APK. Use the launcher Android v1.0.2 release."
+        }
+        ZipFile(priorRelease).use { apk ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                val name = "$abi/libmelonDS-android-frontend.so"
+                val entry = apk.getEntry("lib/$name") ?: error("Missing melonDS library for $abi.")
+                val target = melonFiles.get().file(name).asFile
+                target.parentFile.mkdirs()
+                apk.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+            }
+        }
+    }
+}
+
 val embeddedFiles = layout.buildDirectory.dir("generated/drastic")
 val firmwareFiles = listOf("game_database.xml", "LC_default.dat", "drastic_bios_arm7.bin", "drastic_bios_arm9.bin")
 val prepareDraStic = tasks.register("prepareDraStic") {
@@ -30,6 +64,17 @@ val prepareDraStic = tasks.register("prepareDraStic") {
             val digest = MessageDigest.getInstance("SHA-256").digest(binary)
                 .joinToString("") { "%02x".format(it.toInt() and 0xff) }
             require(digest == expected) { "Unexpected DraStic r2.6.0.4a binary for $path." }
+            if (path == "arm64-v8a/libdrastic_arm64.so") {
+                // DraStic r2.6.0.4a forces six skipped frames at 2x/3x in both timing branches.
+                // Keep the native limiter and render every frame the device can produce.
+                val skipSix = byteArrayOf(0xd9.toByte(), 0x00, 0x80.toByte(), 0x52) // MOV W25, #6
+                for (offset in intArrayOf(0x1b878, 0x1ba28)) {
+                    require(binary.copyOfRange(offset, offset + skipSix.size).contentEquals(skipSix)) {
+                        "Unexpected DraStic ARM64 fast-forward opcode at hex offset " + offset.toString(16)
+                    }
+                    binary[offset] = 0x19 // MOV W25, #0
+                }
+            }
             write("jniLibs/$path", binary)
         }
         ZipFile(vendor).use { apk ->
@@ -44,21 +89,21 @@ val prepareDraStic = tasks.register("prepareDraStic") {
         }
     }
 }
-tasks.named("preBuild").configure { dependsOn(prepareDraStic) }
+tasks.named("preBuild").configure { dependsOn(prepareDraStic, prepareMelon) }
 
 val signing = Properties().apply {
     rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
 
 android {
-    namespace = "me.magnum.melonds"
+    namespace = "me.magnum.melonds.launcher"
     compileSdk = AppConfig.compileSdkVersion
     defaultConfig {
         applicationId = "com.legendblack2.app"
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
-        versionCode = 48
-        versionName = "1.0.7"
+        versionCode = 49
+        versionName = "1.0.8"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
     }
     signingConfigs {
@@ -80,6 +125,7 @@ android {
         }
     }
     sourceSets.named("main") {
+        jniLibs.directories.add(melonFiles.get().asFile.absolutePath)
         jniLibs.directories.add(embeddedFiles.get().dir("jniLibs").asFile.absolutePath)
         assets.directories.add(embeddedFiles.get().dir("assets").asFile.absolutePath)
     }
@@ -87,6 +133,10 @@ android {
 }
 
 dependencies {
+    implementation(projects.app)
+    implementation(libs.androidx.hilt.work)
+    implementation(libs.hilt)
+    ksp(libs.hilt.compiler.android)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core)

@@ -6,7 +6,6 @@ import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
-import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -17,14 +16,10 @@ import me.magnum.melonds.domain.repositories.SettingsRepository
 import me.magnum.melonds.migrations.Migrator
 import javax.inject.Inject
 
-@HiltAndroidApp
-class MelonDSApplication : Application(), Configuration.Provider {
+abstract class MelonDSApplication : Application(), Configuration.Provider {
     companion object {
         const val NOTIFICATION_CHANNEL_ID_BACKGROUND_TASKS = "channel_cheat_importing"
 
-        init {
-            System.loadLibrary("melonDS-android-frontend")
-        }
     }
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
@@ -37,7 +32,16 @@ class MelonDSApplication : Application(), Configuration.Provider {
         createNotificationChannels()
         applyTheme()
         performMigrations()
+    }
+
+    private var melonInitialized = false
+
+    @Synchronized
+    fun initializeMelonDS() {
+        if (melonInitialized) return
+        System.loadLibrary("melonDS-android-frontend")
         MelonDSAndroidInterface.setup(UriFileHandler(this, uriHandler))
+        melonInitialized = true
     }
 
     private fun createNotificationChannels() {
@@ -64,7 +68,7 @@ class MelonDSApplication : Application(), Configuration.Provider {
 
     override fun onTerminate() {
         super.onTerminate()
-        MelonDSAndroidInterface.cleanup()
+        if (melonInitialized) MelonDSAndroidInterface.cleanup()
     }
 
     override val workManagerConfiguration: Configuration get() {
