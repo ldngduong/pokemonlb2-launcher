@@ -88,6 +88,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private boolean useJoystick;
     private boolean soundEnabled;
     private boolean fullPortraitTouchscreen;
+    private boolean alwaysShowTouchControls;
+    private int activeControllerId = -1;
     private boolean stateInProgress;
     private File savestateDir;
 
@@ -136,6 +138,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         useJoystick = getPreferences(MODE_PRIVATE).getBoolean("virtual_joystick", false);
         soundEnabled = getPreferences(MODE_PRIVATE).getBoolean("game_sound", true);
         fullPortraitTouchscreen = getPreferences(MODE_PRIVATE).getBoolean("full_portrait_touchscreen", false);
+        alwaysShowTouchControls = getPreferences(MODE_PRIVATE).getBoolean("always_show_touch_controls", false);
         shellColor = ShellColor.KYUREM;
         for (ShellColor color : ShellColor.values()) {
             if (color.name().equals(storedColor)) shellColor = color;
@@ -284,16 +287,28 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         pad = 0;
         hat = 0;
         applyInput();
-        boolean connected = false;
-        for (int id : inputManager.getInputDeviceIds()) {
-            InputDevice device = inputManager.getInputDevice(id);
-            if (device != null && !device.isVirtual() && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
-                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
-                connected = true;
-                break;
-            }
+        if (activeControllerId != -1 && !isController(inputManager.getInputDevice(activeControllerId))) {
+            activeControllerId = -1;
         }
-        screens.setControllerConnected(connected);
+        updateControlVisibility();
+    }
+
+    private static boolean isController(InputDevice device) {
+        return device != null && !device.isVirtual()
+                && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
+                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK));
+    }
+
+    private void markControllerUsed(InputDevice device) {
+        if (!running || !isController(device) || activeControllerId == device.getId()) return;
+        activeControllerId = device.getId();
+        updateControlVisibility();
+    }
+
+    private void updateControlVisibility() {
+        if (screens != null) {
+            screens.setControllerLayout(activeControllerId != -1 && !alwaysShowTouchControls);
+        }
     }
 
     @Override protected void onDestroy() {
@@ -322,18 +337,32 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         new AlertDialog.Builder(this).setTitle("Menu")
                 .setItems(new String[]{"Lưu trạng thái", "Tải trạng thái",
                         soundEnabled ? "Tiếng game · Bật" : "Tiếng game · Tắt",
-                        "Bố cục màn dọc", "Giao diện", useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
+                        "Nút cảm ứng", "Bố cục màn dọc", "Giao diện",
+                        useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
                         "Thoát về launcher"}, (dialog, choice) -> {
                     switch (choice) {
                         case 0: chooseSavestate(true); break;
                         case 1: chooseSavestate(false); break;
                         case 2: toggleSound(); break;
-                        case 3: choosePortraitLayout(); break;
-                        case 4: chooseShellColor(); break;
-                        case 5: chooseDirectionControl(); break;
-                        case 6: confirmExit(); break;
+                        case 3: chooseTouchControls(); break;
+                        case 4: choosePortraitLayout(); break;
+                        case 5: chooseShellColor(); break;
+                        case 6: chooseDirectionControl(); break;
+                        case 7: confirmExit(); break;
                     }
                 }).show();
+    }
+
+    private void chooseTouchControls() {
+        new AlertDialog.Builder(this).setTitle("Nút cảm ứng")
+                .setSingleChoiceItems(new String[]{"Tự ẩn khi dùng tay cầm", "Luôn hiện"},
+                        alwaysShowTouchControls ? 1 : 0, (dialog, choice) -> {
+                    alwaysShowTouchControls = choice == 1;
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean("always_show_touch_controls", alwaysShowTouchControls).apply();
+                    updateControlVisibility();
+                    dialog.dismiss();
+                }).setNegativeButton("Đóng", null).show();
     }
 
     private void toggleSound() {
@@ -553,6 +582,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             float y = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
             hat = directions(x, y, 0.5f);
             if (hat == 0) hat = directions(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y), 0.45f);
+            if (hat != 0) markControllerUsed(event.getDevice());
             applyInput();
             return true;
         }
@@ -581,15 +611,20 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             case KeyEvent.KEYCODE_BUTTON_START: bit = 3; break;
             case KeyEvent.KEYCODE_BUTTON_SELECT: bit = 2; break;
             case KeyEvent.KEYCODE_BUTTON_L2:
+                if (event.getAction() == KeyEvent.ACTION_DOWN) markControllerUsed(event.getDevice());
                 if (event.getAction() == KeyEvent.ACTION_UP) toggleFastForward();
                 return true;
             case KeyEvent.KEYCODE_BUTTON_R2:
             case KeyEvent.KEYCODE_BUTTON_MODE:
+                if (event.getAction() == KeyEvent.ACTION_DOWN) markControllerUsed(event.getDevice());
                 if (event.getAction() == KeyEvent.ACTION_UP && running && !exitRequested) showGameMenu();
                 return true;
             default: return super.dispatchKeyEvent(event);
         }
-        if (event.getAction() == KeyEvent.ACTION_DOWN) pad |= 1 << bit;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            markControllerUsed(event.getDevice());
+            pad |= 1 << bit;
+        }
         else if (event.getAction() == KeyEvent.ACTION_UP) pad &= ~(1 << bit);
         applyInput();
         return true;
@@ -625,7 +660,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private int stylusId = -1;
         private float stickX;
         private float stickY;
-        private boolean controllerConnected;
+        private boolean controllerLayout;
         private boolean overlayControls;
 
         Screens() {
@@ -641,9 +676,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             layoutControls(w, h);
         }
 
-        void setControllerConnected(boolean connected) {
-            if (controllerConnected == connected) return;
-            controllerConnected = connected;
+        void setControllerLayout(boolean enabled) {
+            if (controllerLayout == enabled) return;
+            controllerLayout = enabled;
             layoutControls(getWidth(), getHeight());
         }
 
@@ -667,7 +702,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 unit = Math.min(w * 0.069f, h * 0.104f);
                 layoutLandscapeScreens(w, h, gap);
             } else if (fullPortraitTouchscreen) {
-                int reserved = controllerConnected ? 0 : Math.min(w * 46 / 100, h * 36 / 100);
+                int reserved = controllerLayout ? 0 : Math.min(w * 46 / 100, h * 36 / 100);
                 int width = Math.min(w, (h - reserved) * 2 / 3);
                 int height = width * 3 / 4;
                 int left = (w - width) / 2;
@@ -678,7 +713,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 int upperLeft = (w - upperWidth) / 2;
                 int upperHeight = upperWidth * 3 / 4;
                 upperScreen.set(upperLeft, 0, upperLeft + upperWidth, upperHeight);
-                int lowerHeight = controllerConnected ? Math.min(w * 3 / 4, h - upperHeight)
+                int lowerHeight = controllerLayout ? Math.min(w * 3 / 4, h - upperHeight)
                         : Math.min(w * 56 / 100, (h - upperHeight) * 41 / 100);
                 int lowerWidth = lowerHeight * 4 / 3;
                 int left = (w - lowerWidth) / 2;
@@ -688,8 +723,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             float top = lowerScreen.bottom;
             float space = h - top;
             if (!landscape) unit = Math.min(w * 0.105f, space * 0.248f);
-            if (controllerConnected) {
+            if (controllerLayout) {
                 applySafeAreaToLayout();
+                layoutControllerMenu();
                 return;
             }
             float center = landscape ? h * 0.74f : top + space * 0.57f;
@@ -744,13 +780,13 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
         private void applySafeAreaToLayout() {
             if (overlayControls) {
-                if (!controllerConnected) keepLandscapeControlsClear();
+                if (!controllerLayout) keepLandscapeControlsClear();
             } else {
                 int x = safeArea.left;
                 int y = safeArea.top;
                 upperScreen.offset(x, y);
                 lowerScreen.offset(x, y);
-                if (!controllerConnected) {
+                if (!controllerLayout) {
                     for (RectF button : buttons) if (!button.isEmpty()) button.offset(x, y);
                     directionPad.offset(x, y);
                     cross.offset(x, y);
@@ -758,6 +794,22 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             }
             video.setScreens(upperScreen, lowerScreen);
             updatePalette();
+        }
+
+        private void layoutControllerMenu() {
+            // Keep the DS touchscreen unobstructed even when both screens fill the display.
+            float density = getResources().getDisplayMetrics().density;
+            float halfSize = 22 * density;
+            float margin = 6 * density;
+            float bottom = getHeight() - safeArea.bottom;
+            int screenBottom = Math.max(upperScreen.bottom, lowerScreen.bottom);
+            if (bottom - screenBottom >= 2 * halfSize + 2 * margin) {
+                place(MENU_BUTTON, getWidth() - safeArea.right - margin - halfSize,
+                        bottom - margin - halfSize, halfSize, halfSize);
+            } else {
+                place(MENU_BUTTON, Math.max(upperScreen.left, safeArea.left) + margin + halfSize,
+                        Math.max(upperScreen.top, safeArea.top) + margin + halfSize, halfSize, halfSize);
+            }
         }
 
         private void keepLandscapeControlsClear() {
@@ -774,7 +826,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
         private void layoutLandscapeScreens(int width, int height, int gap) {
             int usableWidth = width - gap;
-            if (controllerConnected) {
+            if (controllerLayout) {
                 int screenHeight = Math.min(height, usableWidth * 3 / 8);
                 int screenWidth = screenHeight * 4 / 3;
                 int left = (usableWidth - 2 * screenWidth) / 2;
@@ -895,8 +947,11 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             drawBezel(canvas, upperScreen);
             drawBezel(canvas, lowerScreen);
             canvas.restore();
-            if (controllerConnected) return;
             paint.setTextAlign(Paint.Align.CENTER);
+            if (controllerLayout) {
+                drawButton(canvas, MENU_BUTTON, null, pressed(MENU_BUTTON), false);
+                return;
+            }
             drawButton(canvas, 0, LABELS[0], pressed(0), true);
             drawButton(canvas, 1, LABELS[1], pressed(1), true);
             drawButton(canvas, 10, LABELS[10], pressed(10), true);
@@ -973,7 +1028,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             RectF bounds = buttons[id];
             float radius = bounds.height() * (round ? 0.5f : 0.34f);
             boolean highlighted = active || hovered == id;
-            boolean translucent = overlayControls && round;
+            boolean translucent = (overlayControls && round)
+                    || (controllerLayout && id == MENU_BUTTON && bounds.intersects(
+                            upperScreen.left, upperScreen.top, upperScreen.right, upperScreen.bottom));
             paint.setColor(highlighted ? shellColor.accent : MATTE);
             if (translucent) paint.setAlpha(highlighted ? 140 : 76);
             applyKeyShadow(translucent);
@@ -1130,7 +1187,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
 
         private int hitControl(float x, float y) {
-            if (controllerConnected) return -1;
+            if (controllerLayout) return buttons[MENU_BUTTON].contains(x, y) ? MENU_BUTTON : -1;
             for (int key = 0; key < buttons.length; key++) {
                 if (key == 0 || key == 1 || (key >= 4 && key <= 7) || key == 10 || key == 11) continue;
                 if (buttons[key].contains(x, y)) return key;
