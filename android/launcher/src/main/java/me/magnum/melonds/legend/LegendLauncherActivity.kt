@@ -127,6 +127,7 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private val launcherUpdates = LauncherUpdates(this)
     private val drastic by lazy { DraSticSession(this) }
+    private val cloud by lazy { CloudSave(this) }
     private val drasticBusy = AtomicBoolean(false)
     private val launchDrastic = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (drastic.hasPendingSave()) {
@@ -159,6 +160,8 @@ class LegendLauncherActivity : AppCompatActivity() {
 
         setupListeners()
         refreshAllStatus()
+        handleCloudCallback(intent)
+        thread { runCatching { cloud.schedulePending() } }
 
         mainHandler.postDelayed({
             triggerStartupUpdateCheck()
@@ -170,6 +173,11 @@ class LegendLauncherActivity : AppCompatActivity() {
         if (!isOverlayOpen) {
             refreshAllStatus()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleCloudCallback(intent)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -311,6 +319,7 @@ class LegendLauncherActivity : AppCompatActivity() {
             refreshSpeedControls()
         }
         btnSetOpenFolder.setOnClickListener { openGameFolder() }
+        findViewById<View>(R.id.btnSetCloudSave).setOnClickListener { afterDrasticSave { showCloudSave() } }
         btnSetSyncSave.setOnClickListener { afterDrasticSave { onClickSyncSave() } }
         btnSetPickSave.setOnClickListener { afterDrasticSave { pickSaveLauncher.launch(arrayOf("*/*")) } }
         btnSetExportSave.setOnClickListener { afterDrasticSave { onClickExportSave() } }
@@ -589,6 +598,128 @@ class LegendLauncherActivity : AppCompatActivity() {
             return
         }
         runDrasticWork({ drastic.syncSave(romDir, backupDir) }, { action() })
+    }
+
+    private fun <T> runCloudWork(work: () -> T, success: (T) -> Unit) {
+        runDrasticWork({ runCatching(work) }) { result ->
+            result.onSuccess(success).onFailure { failure ->
+                cloudMessage(failure.message ?: "Không thể kết nối cloud save. Hãy thử lại.")
+            }
+        }
+    }
+
+    private fun handleCloudCallback(intent: Intent) {
+        val uri = intent.data ?: return
+        if (uri.scheme != packageName || uri.host != "cloud" || uri.path != "/finish") return
+        intent.data = null
+        if (uri.getQueryParameter("error") != null) {
+            cloudMessage("Chưa hoàn thành đăng nhập Google. Bạn có thể thử lại từ Cài đặt.")
+            return
+        }
+        runCloudWork({ cloud.completeSignIn(uri) }) { showCloudSave() }
+    }
+
+    private fun cloudMessage(message: String) {
+        showDarkDialog("ĐỒNG BỘ SAVE GOOGLE", message, "ĐÓNG", null) {}
+    }
+
+    private fun showCloudSave() {
+        if (isDownloadActive || drasticBusy.get()) return
+        val account = cloud.account()
+        if (account == null) {
+            showDarkDialog("ĐỒNG BỘ SAVE GOOGLE",
+                "Đăng nhập để tự sao lưu mỗi lần lưu trong game. Dùng cùng tài khoản để khôi phục trên máy khác.",
+                "ĐĂNG NHẬP GOOGLE", "ĐÓNG") { beginCloudSignIn() }
+            return
+        }
+        val actions = arrayOf("Kiểm tra và chọn save", "Đăng nhập lại", "Đăng xuất")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(account.email)
+            .setMessage(cloud.describe(account))
+            .setPositiveButton(actions[0]) { _, _ -> showCloudVersions() }
+            .setNeutralButton(actions[1]) { _, _ -> beginCloudSignIn() }
+            .setNegativeButton(actions[2]) { _, _ ->
+                runCloudWork({ cloud.signOut() }) { revoked ->
+                    cloudMessage(if (revoked) "Đã đăng xuất. Save trong máy vẫn còn."
+                    else "Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên.")
+                }
+            }.show()
+    }
+
+    private fun beginCloudSignIn() {
+        runCloudWork({ cloud.signInUrl() }) { address ->
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, address)) }
+                .onFailure { cloudMessage("Không tìm thấy trình duyệt để đăng nhập Google.") }
+        }
+    }
+
+    private fun cloudCanonical(): File {
+        val rom = getCurrentRomInfo().first ?: throw java.io.IOException("Hãy tải ROM trước khi phục hồi hoặc tải save.")
+        if (!CloudSave.eligible(rom)) throw java.io.IOException("Cloud save chỉ dùng với ROM Pokémon Legend Black 2.")
+        return File(romDir, rom.nameWithoutExtension + ".sav")
+    }
+
+    private fun readCloudLocal(file: File): ByteArray? = if (file.isFile) {
+        DraSticGameFiles.readSave(file.inputStream())
+    } else null
+
+    private fun showCloudVersions() {
+        val canonical = runCatching { cloudCanonical() }.getOrElse {
+            cloudMessage(it.message ?: "Không tìm thấy ROM.")
+            return
+        }
+        runCloudWork({ readCloudLocal(canonical) to cloud.latest() }) { (local, remote) ->
+            if (remote == null && local == null) {
+                cloudMessage("Chưa có save. Hãy lưu trong game để bắt đầu đồng bộ.")
+                return@runCloudWork
+            }
+            if (local != null && remote != null && local.contentEquals(remote.data)) {
+                runCloudWork({
+                    if (canonical != cloudCanonical() || readCloudLocal(canonical)?.contentEquals(local) != true) {
+                        throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                    }
+                    cloud.keepLocal(local, remote.revision)
+                }) { cloudMessage("Save trong máy đã khớp với cloud.") }
+                return@runCloudWork
+            }
+            val options = mutableListOf<Pair<String, () -> Unit>>()
+            if (remote != null) options.add("Khôi phục từ cloud" to {
+                showDarkDialog("KHÔI PHỤC SAVE", "Tải save từ cloud. Save hiện tại được sao lưu trước khi thay.", "KHÔI PHỤC", "HỦY") {
+                    runCloudWork({
+                        cloud.restore(remote.revision) { raw ->
+                            if (canonical != cloudCanonical() || drastic.hasPendingSave()) throw java.io.IOException("ROM đã thay đổi. Hãy thử lại.")
+                            val current = readCloudLocal(canonical)
+                            val unchanged = if (local == null) current == null else current?.contentEquals(local) == true
+                            if (!unchanged) {
+                                throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                            }
+                            if (current != null) {
+                                val backup = File(backupDir, "before-cloud-${CloudSave.hex(current).take(16)}.sav")
+                                if (!backup.isFile) DraSticGameFiles.writeSave(backup, current)
+                            }
+                            DraSticGameFiles.writeSave(canonical, raw)
+                        }
+                    }) { cloudMessage("Đã khôi phục save. Bạn có thể vào game và chọn Continue.") }
+                }
+            })
+            if (local != null) options.add("Giữ save trên máy và tải lên" to {
+                showDarkDialog("TẢI SAVE LÊN CLOUD", "Dùng tiến trình trên máy này làm bản cloud mới nhất.", "TẢI LÊN", "HỦY") {
+                    runCloudWork({
+                        val current = readCloudLocal(canonical)
+                        if (canonical != cloudCanonical() || current == null || !current.contentEquals(local)) {
+                            throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                        }
+                        cloud.keepLocal(current, remote?.revision ?: "0")
+                    }) { cloudMessage("Đã đồng bộ save lên cloud.") }
+                }
+            })
+            val cloudDate = remote?.updated?.takeIf { it > 0 }
+                ?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it * 1000)) }
+            val title = cloudDate?.let { "Save cloud · $it" } ?: "Chọn tiến trình"
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle(title)
+                .setItems(options.map { it.first }.toTypedArray()) { _, index -> options[index].second() }
+                .setNegativeButton("Đóng", null).show()
+        }
     }
 
     private fun <T> runDrasticWork(work: () -> T, success: (T) -> Unit) {

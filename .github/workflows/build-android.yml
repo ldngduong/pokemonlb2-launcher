@@ -2,6 +2,16 @@ name: Build Legend Black 2 Android Launcher
 
 on:
   workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: Sign a locally built APK from this draft tag (leave blank to build in CI)
+        type: string
+      unsigned_sha256:
+        description: SHA-256 of the unsigned draft asset
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -25,16 +35,23 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Configure Signing and Build APK
+        if: inputs.draft_tag == ''
         working-directory: android
         env:
           MELONDS_KEYSTORE: ${{ secrets.MELONDS_KEYSTORE }}
           MELONDS_KEYSTORE_PASSWORD: ${{ secrets.MELONDS_KEYSTORE_PASSWORD }}
           DRASTIC_CORE_APK_URL: ${{ secrets.DRASTIC_CORE_APK_URL }}
+          DRASTIC_ARM32_APK_URL: ${{ secrets.DRASTIC_ARM32_APK_URL }}
         run: |
           test -n "$DRASTIC_CORE_APK_URL" || { echo "Configure DRASTIC_CORE_APK_URL for the DraStic build input."; exit 1; }
           test -n "$MELONDS_KEYSTORE" && test -n "$MELONDS_KEYSTORE_PASSWORD" || { echo "Configure the existing launcher signing key."; exit 1; }
           umask 077
           curl -fLsS --proto '=https' --proto-redir '=https' "$DRASTIC_CORE_APK_URL" -o "$RUNNER_TEMP/drastic.apk"
+          if [ -n "$DRASTIC_ARM32_APK_URL" ]; then
+            curl -fLsS --proto '=https' --proto-redir '=https' "$DRASTIC_ARM32_APK_URL" -o "$RUNNER_TEMP/drastic-arm32.apk"
+          else
+            cp "$RUNNER_TEMP/drastic.apk" "$RUNNER_TEMP/drastic-arm32.apk"
+          fi
           printf '%s' "$MELONDS_KEYSTORE" | base64 -d > "$RUNNER_TEMP/launcher.jks"
           {
             echo "MELONDS_KEYSTORE=$RUNNER_TEMP/launcher.jks"
@@ -43,12 +60,35 @@ jobs:
             echo "MELONDS_KEY_PASSWORD=$MELONDS_KEYSTORE_PASSWORD"
           } >> local.properties
           chmod +x ./gradlew
-          ./gradlew :launcher:assembleRelease "-PlegendDrasticApk=$RUNNER_TEMP/drastic.apk" --no-daemon
+          ./gradlew :launcher:assembleRelease "-PlegendDrasticApk=$RUNNER_TEMP/drastic.apk" "-PlegendDrasticArm32Apk=$RUNNER_TEMP/drastic-arm32.apk" --no-daemon
 
       - name: Prepare Release APK
+        if: inputs.draft_tag == ''
         run: |
           cp android/launcher/build/outputs/apk/release/launcher-release.apk PokemonLegendBlack2-Android.apk
           ls -lh PokemonLegendBlack2-Android.apk
+
+      - name: Sign a checked draft APK
+        if: inputs.draft_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_TAG: ${{ inputs.draft_tag }}
+          EXPECTED_SHA256: ${{ inputs.unsigned_sha256 }}
+          MELONDS_KEYSTORE: ${{ secrets.MELONDS_KEYSTORE }}
+          MELONDS_KEYSTORE_PASSWORD: ${{ secrets.MELONDS_KEYSTORE_PASSWORD }}
+        run: |
+          [[ "$DRAFT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]
+          test "$(gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft)" = true
+          umask 077
+          gh release download "$DRAFT_TAG" --pattern PokemonLegendBlack2-Android-unsigned.apk --dir "$RUNNER_TEMP"
+          unsigned="$RUNNER_TEMP/PokemonLegendBlack2-Android-unsigned.apk"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$unsigned" | sha256sum --check --strict
+          printf '%s' "$MELONDS_KEYSTORE" | base64 -d > "$RUNNER_TEMP/launcher.jks"
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$apksigner" sign --ks "$RUNNER_TEMP/launcher.jks" --ks-key-alias melonds \
+            --ks-pass env:MELONDS_KEYSTORE_PASSWORD --key-pass env:MELONDS_KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out PokemonLegendBlack2-Android.apk "$unsigned"
 
       - name: Verify APK upgrades the public launcher
         run: |
@@ -64,6 +104,8 @@ jobs:
           old_version=$("$aapt" dump badging old.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
           new_version=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
           test "$new_version" -gt "$old_version"
+          new_abis=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | sed -n 's/^native-code: //p')
+          [[ "$new_abis" == *"'arm64-v8a'"* && "$new_abis" == *"'armeabi-v7a'"* ]]
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

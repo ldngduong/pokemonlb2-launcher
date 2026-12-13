@@ -164,6 +164,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 Toast.makeText(this, "ROM này chơi offline. Bản tương thích DraStic cần thiết để chơi online.", Toast.LENGTH_LONG).show();
             }
             final long startupConfig = config;
+            String cloudAccount = getIntent().getStringExtra(DraSticSession.CLOUD_ACCOUNT);
+            String cloudBaseline = getIntent().getStringExtra(DraSticSession.CLOUD_BASELINE);
+            boolean continuesCloudSave = getIntent().getBooleanExtra(DraSticSession.CLOUD_CONTINUES, true);
+            BatterySaveWatcher battery = cloudAccount == null ? null : new BatterySaveWatcher(this, cloudAccount, cloudBaseline, continuesCloudSave);
             running = true;
             surface = new GLSurfaceView(this);
             surface.setEGLContextClientVersion(2);
@@ -183,7 +187,13 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             ViewCompat.requestApplyInsets(game);
             screens.post(this::updatePresentationRate);
             new Thread(() -> {
-                boolean result = DraSticJNI.startGame(rom.getAbsolutePath(), -1, startupConfig, 0, false, -1);
+                if (battery != null) battery.start();
+                boolean result;
+                try {
+                    result = DraSticJNI.startGame(rom.getAbsolutePath(), -1, startupConfig, 0, false, -1);
+                } finally {
+                    if (battery != null) battery.stop();
+                }
                 synchronized (frames) {
                     running = false;
                     DraSticJNI.releaseSystem();

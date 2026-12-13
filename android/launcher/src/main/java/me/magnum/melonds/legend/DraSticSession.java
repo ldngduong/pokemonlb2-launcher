@@ -3,6 +3,7 @@ package me.magnum.melonds.legend;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -18,6 +19,9 @@ final class DraSticSession {
     static final String SPEED = "embedded_speed";
     static final String AUTO_FAST_FORWARD = "embedded_auto_fast_forward";
     static final String ONLINE = "embedded_online";
+    static final String CLOUD_ACCOUNT = "embedded_cloud_account";
+    static final String CLOUD_BASELINE = "embedded_cloud_baseline";
+    static final String CLOUD_CONTINUES = "embedded_cloud_continues";
     private final Context context;
     private final SharedPreferences preferences;
 
@@ -65,13 +69,21 @@ final class DraSticSession {
             DraSticGameFiles.writeSave(working, old);
         }
         String previousSave = old == null ? "" : DraSticGameFiles.hex(DraSticGameFiles.digest(old));
-        if (!preferences.edit().putString("pending_save", canonical.getName()).putString("pending_digest", previousSave).commit()) {
+        CloudSave cloud = new CloudSave(context);
+        CloudSave.Account account = CloudSave.Companion.eligible(source) ? cloud.account() : null;
+        String cloudAccount = account == null ? null : account.getId();
+        boolean continues = cloudAccount != null && cloud.canContinue(cloudAccount, previousSave);
+        if (!preferences.edit().putString("pending_save", canonical.getName()).putString("pending_digest", previousSave)
+                .putString("pending_cloud_account", cloudAccount).putBoolean("pending_cloud_continues", continues).commit()) {
             throw new IOException("Không thể lưu trạng thái phiên DraStic.");
         }
         return new Intent(context, DraSticEmbeddedActivity.class)
                 .putExtra(ROM, adapted.getAbsolutePath())
                 .putExtra(SPEED, speed)
                 .putExtra(AUTO_FAST_FORWARD, autoFastForward)
+                .putExtra(CLOUD_ACCOUNT, cloudAccount)
+                .putExtra(CLOUD_BASELINE, previousSave)
+                .putExtra(CLOUD_CONTINUES, continues)
                 .putExtra(ONLINE, online);
     }
 
@@ -115,6 +127,14 @@ final class DraSticSession {
                     if (conflict) backup(backupDir, fresh, "drastic-conflict");
                     else DraSticGameFiles.writeSave(canonical, fresh);
                 }
+                String account = preferences.getString("pending_cloud_account", null);
+                if (!conflict && account != null) {
+                    try {
+                        new CloudSave(context).queue(account, fresh, preferences.getBoolean("pending_cloud_continues", true));
+                    } catch (Exception problem) {
+                        Log.w("LegendCloudSave", "Canonical save kept after cloud queue error", problem);
+                    }
+                }
             }
         }
         clearPending();
@@ -122,7 +142,8 @@ final class DraSticSession {
     }
 
     private void clearPending() throws IOException {
-        if (!preferences.edit().remove("pending_save").remove("pending_digest").commit()) {
+        if (!preferences.edit().remove("pending_save").remove("pending_digest").remove("pending_cloud_account")
+                .remove("pending_cloud_continues").commit()) {
             throw new IOException("Chưa đóng được phiên DraStic.");
         }
     }

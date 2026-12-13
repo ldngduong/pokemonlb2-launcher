@@ -1,8 +1,8 @@
 package com.dsemu.drastic;
 
-/** JNI declarations for the local DraStic ARM64 binary used in the embedding test. */
+/** JNI entry points shared by the ARM64 and ARMv7 DraStic cores. */
 public final class DraSticJNI {
-    static { System.loadLibrary("drastic_arm64"); }
+    static { System.loadLibrary(android.os.Process.is64Bit() ? "drastic_arm64" : "drastic"); }
 
     public static native void onInit(Object activity, int version, int api);
     public static native String getVersionString(int mode);

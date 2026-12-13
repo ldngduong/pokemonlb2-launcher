@@ -273,6 +273,19 @@
                 </LinearLayout>
 
                 <Button
+                    android:id="@+id/btnSetCloudSave"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@drawable/bg_pill_dark"
+                    android:fontFamily="@font/fz_univers_bold"
+                    android:stateListAnimator="@null"
+                    android:text="ĐỒNG BỘ SAVE GOOGLE"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_white"
+                    android:textSize="13sp" />
+
+                <Button
                     android:id="@+id/btnSetOpenFolder"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
