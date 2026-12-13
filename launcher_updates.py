@@ -16,7 +16,7 @@ import urllib.request
 import certifi
 
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 LAUNCHER_REPO = "ldngduong/pokemonlb2-launcher"
 LAUNCHER_API = f"https://api.github.com/repos/{LAUNCHER_REPO}/releases/latest"
 WINDOWS_ASSET = "PokemonLegendBlack2-Windows.exe"

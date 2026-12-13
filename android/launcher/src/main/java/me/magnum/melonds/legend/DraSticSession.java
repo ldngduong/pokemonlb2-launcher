@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.util.Log;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -55,8 +56,15 @@ final class DraSticSession {
             installSocketScript(asset, data, scripts);
             online = true;
         } catch (FileNotFoundException missingPatch) {
-            adapted = DraSticGameFiles.stageUnadaptedRom(source, target, digest);
-            online = false;
+            RemoteDraSticAdapter.Adapter remote = RemoteDraSticAdapter.load(context, source, digest);
+            if (remote != null) {
+                adapted = DraSticGameFiles.prepareRom(source, target, new ByteArrayInputStream(remote.getPatch()));
+                installSocketScript("drastic/socket-mailbox", data, scripts, remote.getLuaPrefix());
+                online = true;
+            } else {
+                adapted = DraSticGameFiles.stageUnadaptedRom(source, target, digest);
+                online = false;
+            }
         }
 
         File canonical = new File(romDir, source.getName().substring(0, source.getName().length() - 4) + ".sav");
@@ -88,10 +96,15 @@ final class DraSticSession {
     }
 
     private void installSocketScript(String asset, File data, File scripts) throws IOException {
+        installSocketScript(asset, data, scripts, "");
+    }
+
+    private void installSocketScript(String asset, File data, File scripts, String prefix) throws IOException {
         try (InputStream input = context.getAssets().open(asset + ".lua");
              FileOutputStream lua = new FileOutputStream(new File(scripts, "legend.lua"))) {
             String path = data.getAbsolutePath().replace("\\", "\\\\").replace("\"", "\\\"");
             lua.write(("local embeddedRoot = \"" + path + "/\"\n").getBytes(StandardCharsets.UTF_8));
+            lua.write(prefix.getBytes(StandardCharsets.US_ASCII));
             byte[] buffer = new byte[4096];
             int count;
             while ((count = input.read(buffer)) != -1) lua.write(buffer, 0, count);
