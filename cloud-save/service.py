@@ -27,6 +27,25 @@ REVISION = re.compile(r'[0-9a-f]{32}\Z')
 GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
 GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token'
 GOOGLE_USERINFO = 'https://openidconnect.googleapis.com/v1/userinfo'
+OAUTH_STYLE = '''
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; min-height: 100svh; display: grid; place-items: center;
+       padding: 24px; color: #fafafa; background: #0a0a0a; }
+body.wallpaper { background: linear-gradient(125deg, #080808b3, #080808d9),
+                  url('/assets/launcher-background.jpg') center / cover; }
+main { width: min(100%, 432px); padding: clamp(26px, 6vw, 38px); border: 1px solid #414141;
+       border-radius: 22px; background: #121212f2; box-shadow: 0 20px 65px #0009; }
+.mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%;
+        border: 1px solid #595959; font-size: 24px; background: #202020; }
+.game { color: #bbb; margin: 23px 0 8px; font-size: .88rem; font-weight: 600; }
+h1 { margin: 0; font-size: clamp(1.55rem, 5vw, 2rem); letter-spacing: -.035em; line-height: 1.15; }
+p { margin: 12px 0 23px; color: #d0d0d0; line-height: 1.55; }
+a { display: flex; justify-content: space-between; gap: 12px; text-decoration: none;
+    padding: 14px 18px; border-radius: 12px; color: #101010; background: #f5f5f5; font-weight: 700; }
+a:hover { background: #dedede; }
+a:focus-visible { outline: 2px solid #fafafa; outline-offset: 4px; }
+'''.encode()
 
 
 class Failure(Exception):
@@ -88,6 +107,8 @@ class Service:
         self.client_id, self.client_secret = client_id, client_secret
         self.storage = storage
         self.exchange = exchange or self.google_identity
+        local_background = Path(__file__).with_name('launcher-background.jpg')
+        self.wallpaper = local_background if local_background.is_file() else Path(__file__).resolve().parents[1] / 'assets/wallpaper.jpg'
         root = Path(root)
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db_path = root / 'saves.sqlite3'
@@ -273,22 +294,39 @@ class Service:
             pass
         raise Failure('400 Bad Request', 'invalid_json')
 
+    @staticmethod
+    def login_page(result):
+        error = parse_qs(urlparse(result).query).get('error', [''])[0]
+        if error == 'cancelled':
+            mark, title, message = '×', 'Đã hủy đăng nhập', 'Quay về launcher để tiếp tục chơi hoặc thử đăng nhập lại.'
+        elif error:
+            mark, title, message = '!', 'Chưa đăng nhập được', 'Quay về launcher và thử kết nối tài khoản Google lại.'
+        else:
+            mark, title, message = '✓', 'Đăng nhập thành công', 'Quay về launcher để đồng bộ tiến trình của bạn.'
+        link = html.escape(result, quote=True)
+        page = f'''<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Pokémon Legend Black 2</title><link rel="stylesheet" href="/assets/oauth.css"></head>
+<body class="wallpaper"><main><div class="mark" aria-hidden="true">{mark}</div>
+<p class="game">Pokémon Legend Black 2</p><h1>{title}</h1><p>{message}</p>
+<a href="{link}">Quay về launcher <span aria-hidden="true">→</span></a></main></body></html>'''
+        return '200 OK', 'text/html; charset=utf-8', page.encode(), []
+
     def dispatch(self, env):
         path, method = env['PATH_INFO'], env['REQUEST_METHOD']
         if (method, path) == ('GET', '/health'):
             return {'status': 'ok', 'oauthConfigured': bool(self.client_id and self.client_secret)}
+        if (method, path) == ('GET', '/assets/oauth.css'):
+            return '200 OK', 'text/css; charset=utf-8', OAUTH_STYLE, []
+        if (method, path) == ('GET', '/assets/launcher-background.jpg') and self.wallpaper.is_file():
+            return '200 OK', 'image/jpeg', self.wallpaper.read_bytes(), []
         if (method, path) == ('POST', '/v1/oauth/start'):
             body = self.json_body(env)
             app = body.get('app')
             return self.start(app if isinstance(app, str) else '', body.get('redirectPort'))
         if (method, path) == ('GET', '/oauth/google/callback'):
             query = parse_qs(env.get('QUERY_STRING', ''), max_num_fields=24)
-            link = html.escape(self.finish_google(query), quote=True)
-            page = ('<!doctype html><html lang="vi"><meta charset="utf-8">'
-                    '<meta name="viewport" content="width=device-width,initial-scale=1">'
-                    '<title>Pokémon Legend Black 2</title><body><h1>Pokémon Legend Black 2</h1>'
-                    f'<p><a href="{link}">Quay về launcher</a></p></body></html>')
-            return '200 OK', 'text/html; charset=utf-8', page.encode(), []
+            return self.login_page(self.finish_google(query))
         if (method, path) == ('POST', '/v1/oauth/claim'):
             body = self.json_body(env)
             return self.claim(body.get('proof'), body.get('claim'))
@@ -334,7 +372,7 @@ class Service:
         respond(status, [('Content-Type', content_type), ('Content-Length', str(len(data))),
                          ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'),
                          ('Referrer-Policy', 'no-referrer'),
-                         ('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")] + extra)
+                         ('Content-Security-Policy', "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")] + extra)
         return [data]
 
 

@@ -141,10 +141,19 @@ class OAuthReceiver(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         self.server.claim = claim
-        body = 'Đã quay về launcher. Bạn có thể đóng tab này.'.encode()
+        body = b'''<!doctype html><html lang="vi"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pok&eacute;mon Legend Black 2</title><style>
+body{margin:0;min-height:100vh;background:#101010;color:#fff;display:grid;place-items:center;font:16px system-ui}
+main{padding:32px;margin:24px;border-radius:18px;border:1px solid #414141;background:#181818}
+p{color:#d0d0d0;line-height:1.5}h1{margin:0;font-size:26px}
+</style><main><h1>Pok&eacute;mon Legend Black 2</h1>
+<p>&#272;&atilde; quay v&#7873; launcher. B&#7841;n c&oacute; th&#7875; &#273;&oacute;ng tab n&agrave;y.</p></main></html>'''
         self.send_response(200)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)

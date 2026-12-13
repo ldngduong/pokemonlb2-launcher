@@ -1104,7 +1104,7 @@ class LauncherGUI:
                  lambda event: self._start_hotkey_capture())
         else:
             pill(32, 212, 516, 43, 'Đồng bộ tiến trình', lambda event: self.cloud_compare(), True)
-            pill(32, 268, 252, 43, 'Mở thư mục game', lambda event: self.open_game_folder())
+            pill(32, 268, 252, 43, 'Mở thư mục game', self.open_save_folders)
             pill(296, 268, 252, 43, 'Quét và chuẩn hóa save', lambda event: self.on_click_sync_save())
             pill(32, 324, 516, 43, 'Tải lại ROM', lambda event: self.trigger_full_download())
 
@@ -1116,10 +1116,19 @@ class LauncherGUI:
         self.settings_tab = tab
         self.show_settings_overlay()
 
-    def open_game_folder(self):
-        os.makedirs(ROM_DIR, exist_ok=True)
+    def open_save_folders(self, event):
+        menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
+        menu.add_command(label='ROM và save', command=self.open_game_folder)
+        menu.add_command(label='Bản sao lưu trên máy', command=lambda: self.open_game_folder(BACKUP_DIR))
         try:
-            os.startfile(ROM_DIR)
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def open_game_folder(self, folder=ROM_DIR):
+        os.makedirs(folder, exist_ok=True)
+        try:
+            os.startfile(folder)
         except Exception as e:
             messagebox.showerror("Lỗi", f"Không thể mở thư mục:\n{e}")
 

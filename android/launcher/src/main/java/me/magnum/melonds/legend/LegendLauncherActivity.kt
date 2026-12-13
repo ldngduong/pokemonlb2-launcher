@@ -120,9 +120,12 @@ class LegendLauncherActivity : AppCompatActivity() {
             if (uri != null) importSaveFromUri(uri)
         }
 
+    private var exportSource: File? = null
     private val exportSaveLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-            if (uri != null) exportSaveToUri(uri)
+            val source = exportSource
+            exportSource = null
+            if (uri != null && source != null) exportSaveToUri(uri, source)
         }
 
     private val launcherUpdates = LauncherUpdates(this)
@@ -157,6 +160,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         applyResponsiveModalWidths()
         initEnvironment()
         loadLocalVersion()
+        exportSource = savedInstanceState?.getString("exportSource")?.let(::File)
 
         setupListeners()
         refreshAllStatus()
@@ -178,6 +182,11 @@ class LegendLauncherActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleCloudCallback(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        exportSource?.let { outState.putString("exportSource", it.absolutePath) }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1060,8 +1069,12 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private fun onClickExportSave() {
         val (romFile, _) = getCurrentRomInfo()
-        val sav = detectAndSyncSave(romFile)
-        if (sav == null || !sav.exists()) {
+        val current = detectAndSyncSave(romFile)?.takeIf { it.isFile }
+        val backups = backupDir.listFiles()?.filter {
+            it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("sav", "bak") &&
+                !it.name.startsWith("drastic-recovery-") && it.length() in 524288L..525312L
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (current == null && backups.isEmpty()) {
             showDarkDialog(
                 title = "CHƯA CÓ FILE SAVE",
                 body = "Chưa có file save (.sav) để xuất. Hãy vào game chơi và lưu game (Save trong menu game) trước nhé!",
@@ -1072,7 +1085,29 @@ class LegendLauncherActivity : AppCompatActivity() {
             }
             return
         }
-        exportSaveLauncher.launch(sav.name)
+        if (backups.isEmpty()) {
+            current?.let(::exportSave)
+            return
+        }
+        val backupPicker = {
+            val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+            val options = backups.map { "${format.format(Date(it.lastModified()))} · ${it.nameWithoutExtension}" }
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Xuất bản sao lưu")
+                .setItems(options.toTypedArray()) { _, item -> exportSave(backups[item]) }
+                .setNegativeButton("Hủy", null).show()
+        }
+        if (current == null) backupPicker() else androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Xuất file save")
+            .setItems(arrayOf("Save hiện tại", "Bản sao lưu trên máy")) { _, item ->
+                if (item == 0) exportSave(current) else backupPicker()
+            }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun exportSave(source: File) {
+        exportSource = source
+        exportSaveLauncher.launch(source.nameWithoutExtension + ".sav")
     }
 
     private fun importRomFromUri(uri: Uri) {
@@ -1139,15 +1174,15 @@ class LegendLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun exportSaveToUri(destUri: Uri) {
+    private fun exportSaveToUri(destUri: Uri, sav: File) {
         try {
-            val (romFile, _) = getCurrentRomInfo()
-            val sav = detectAndSyncSave(romFile) ?: throw IllegalStateException("Không tìm thấy file save")
-            contentResolver.openOutputStream(destUri)?.use { output ->
-                sav.inputStream().use { input ->
-                    input.copyTo(output)
-                }
+            val parent = sav.canonicalFile.parentFile
+            if (!sav.isFile || (parent != romDir.canonicalFile && parent != backupDir.canonicalFile)) {
+                throw IllegalStateException("Không tìm thấy file save đã chọn.")
             }
+            val data = sav.readBytes()
+            val stream = contentResolver.openOutputStream(destUri) ?: throw IllegalStateException("Không mở được tệp đích.")
+            stream.use { it.write(data) }
             Toast.makeText(this, "Đã xuất file save: ${sav.name}", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Lỗi xuất file save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
