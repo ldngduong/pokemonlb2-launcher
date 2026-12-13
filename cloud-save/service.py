@@ -36,9 +36,7 @@ body.wallpaper { background: linear-gradient(125deg, #080808b3, #080808d9),
                   url('/assets/launcher-background.jpg') center / cover; }
 main { width: min(100%, 432px); padding: clamp(26px, 6vw, 38px); border: 1px solid #414141;
        border-radius: 22px; background: #121212f2; box-shadow: 0 20px 65px #0009; }
-.mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%;
-        border: 1px solid #595959; font-size: 24px; background: #202020; }
-.game { color: #bbb; margin: 23px 0 8px; font-size: .88rem; font-weight: 600; }
+.game { color: #bbb; margin: 0 0 8px; font-size: .88rem; font-weight: 600; }
 h1 { margin: 0; font-size: clamp(1.55rem, 5vw, 2rem); letter-spacing: -.035em; line-height: 1.15; }
 p { margin: 12px 0 23px; color: #d0d0d0; line-height: 1.55; }
 a { display: flex; justify-content: space-between; gap: 12px; text-decoration: none;
@@ -298,16 +296,16 @@ class Service:
     def login_page(result):
         error = parse_qs(urlparse(result).query).get('error', [''])[0]
         if error == 'cancelled':
-            mark, title, message = '×', 'Đã hủy đăng nhập', 'Quay về launcher để tiếp tục chơi hoặc thử đăng nhập lại.'
+            title, message = 'Đã hủy đăng nhập', 'Quay về launcher để tiếp tục chơi hoặc thử đăng nhập lại.'
         elif error:
-            mark, title, message = '!', 'Chưa đăng nhập được', 'Quay về launcher và thử kết nối tài khoản Google lại.'
+            title, message = 'Chưa đăng nhập được', 'Quay về launcher và thử kết nối tài khoản Google lại.'
         else:
-            mark, title, message = '✓', 'Đăng nhập thành công', 'Quay về launcher để đồng bộ tiến trình của bạn.'
+            title, message = 'Đăng nhập thành công', 'Quay về launcher để đồng bộ tiến trình của bạn.'
         link = html.escape(result, quote=True)
         page = f'''<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Pokémon Legend Black 2</title><link rel="stylesheet" href="/assets/oauth.css"></head>
-<body class="wallpaper"><main><div class="mark" aria-hidden="true">{mark}</div>
+<body class="wallpaper"><main>
 <p class="game">Pokémon Legend Black 2</p><h1>{title}</h1><p>{message}</p>
 <a href="{link}">Quay về launcher <span aria-hidden="true">→</span></a></main></body></html>'''
         return '200 OK', 'text/html; charset=utf-8', page.encode(), []

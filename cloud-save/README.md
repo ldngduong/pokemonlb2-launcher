@@ -1,6 +1,6 @@
 # Legend Black 2 Cloud Save
 
-Launcher Android (DraStic) và Windows (melonDS) lưu bản chụp `.sav` vào hàng chờ bền vững khi người chơi lưu trong game. Hàng chờ tự gửi lại khi có mạng. Bấm thẻ tài khoản trong **Cài đặt** để đăng nhập. Dùng **Save → Đồng bộ tiến trình** để khôi phục trên máy khác hoặc xử lý hai tiến trình khác nhau. Launcher sao lưu file trên máy trước khi khôi phục. Phần mềm không nhập save vào trận hoặc phiên giả lập đang chạy.
+Launcher Android (DraStic) và Windows (melonDS) lưu bản chụp `.sav` vào hàng chờ bền vững khi người chơi lưu trong game. Hàng chờ tự gửi lại khi có mạng. Bấm thẻ tài khoản trong **Cài đặt** để đăng nhập. Trong **Save → Đồng bộ tiến trình**, chọn **Đẩy save lên Cloud** để dùng file trên máy hoặc **Kéo save từ Cloud về** để phục hồi. Launcher sao lưu file cũ vào `backups/` trước khi thay. **Xuất file save** tạo bản sao từ máy hoặc Cloud, còn **Mở thư mục backup save** cho xem các file giữ lại trên máy. Phần mềm không nhập save vào phiên giả lập đang chạy.
 
 ## Máy chủ
 

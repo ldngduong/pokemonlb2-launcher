@@ -1,11 +1,11 @@
 import os, sys, json, time, shutil, subprocess, hashlib, threading, ctypes, re
 import urllib.request, urllib.error, urllib.parse
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 from launcher_updates import APP_VERSION, connection_error, download_update, latest_update, mark_started, open_https, start_replacement
-from windows_cloud_save import WindowsCloudSave, game_save, snapshot, run_cloud_watch
+from windows_cloud_save import WindowsCloudSave, game_save, snapshot, run_cloud_watch, write_save
 from melonds_config import (
     SPEED_OPTIONS,
     SPEED_TO_LABEL,
@@ -823,7 +823,16 @@ class LauncherGUI:
         self.show_settings_overlay()
         messagebox.showinfo("Cloud save", text)
 
-    def cloud_compare(self):
+    def open_sync_menu(self, event):
+        menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
+        menu.add_command(label='Đẩy save lên Cloud', command=lambda: self.cloud_compare(restore=False))
+        menu.add_command(label='Kéo save từ Cloud về', command=lambda: self.cloud_compare(restore=True))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def cloud_compare(self, restore):
         if self.cloud is None:
             messagebox.showerror("Đồng bộ tiến trình", "Không mở được thư mục đồng bộ trên Windows.")
             return
@@ -837,26 +846,21 @@ class LauncherGUI:
 
         def fetch():
             path = game_save(self.get_current_rom_info()[0])
-            return path, snapshot(path), self.cloud.latest()
+            return path, snapshot(path, require_valid=not restore), self.cloud.latest()
 
         def choose(result):
             path, local, remote = result
-            if local is None and remote is None:
-                messagebox.showinfo("Cloud save", "Chưa có save. Hãy lưu trong game để bắt đầu đồng bộ.")
+            if restore and remote is None:
+                messagebox.showinfo("Kéo save từ Cloud về", "Tài khoản này chưa có save trên Cloud.")
                 return
-            if remote and remote[1] == local:
-                restore = False
-            elif remote and local is not None:
-                restore = messagebox.askyesnocancel("Chọn tiến trình",
-                    "Có hai tiến trình khác nhau. Chọn Yes để khôi phục từ cloud và sao lưu save trên máy. "
-                    "Chọn No để dùng tiến trình trên máy làm bản cloud mới nhất.")
-                if restore is None:
-                    return
-            else:
-                restore = remote is not None
-                prompt = "Tải tiến trình từ cloud về máy?" if restore else "Tải tiến trình trên máy lên cloud?"
-                if not messagebox.askyesno("Cloud save", prompt):
-                    return
+            if not restore and local is None:
+                messagebox.showinfo("Đẩy save lên Cloud", "Máy này chưa có save. Hãy lưu trong game trước.")
+                return
+            title = 'Kéo save từ Cloud về' if restore else 'Đẩy save lên Cloud'
+            prompt = ('Save đang chơi trên máy sẽ được sao lưu trước khi thay.' if restore else
+                      'Dùng tiến trình trên máy này làm bản Cloud mới nhất.')
+            if (not remote or remote[1] != local) and not messagebox.askyesno(title, prompt):
+                return
 
             def apply():
                 if self.is_game_running() or path != game_save(self.get_current_rom_info()[0]):
@@ -1055,13 +1059,13 @@ class LauncherGUI:
             self.canvas.tag_bind(item, "<Leave>", lambda event: (self.canvas.config(cursor=""), self.canvas.itemconfig(item, image=normal)))
             self.canvas.tag_bind(item, "<Button-1>", callback)
 
-        def pill(x, y, w, h, text, callback, primary=False):
+        def pill(x, y, w, h, text, callback, primary=False, chevron=False):
             fg = (15, 15, 15, 255) if primary else (250, 250, 250, 255)
             normal = (246, 246, 246, 255) if primary else (27, 27, 27, 255)
             hover = (222, 222, 222, 255) if primary else (51, 51, 51, 255)
             line = (65, 65, 65, 255)
-            control(x, y, self.make_rounded_box_texture(w, h, 10, normal, line, 1, text, fg, font_size=13),
-                    self.make_rounded_box_texture(w, h, 10, hover, line, 1, text, fg, font_size=13), callback)
+            control(x, y, self.make_rounded_box_texture(w, h, 10, normal, line, 1, text, fg, font_size=13, chevron=chevron),
+                    self.make_rounded_box_texture(w, h, 10, hover, line, 1, text, fg, font_size=13, chevron=chevron), callback)
 
         account = self.cloud.account() if self.cloud else None
         email = account['email'] if account else 'Đăng nhập bằng Google'
@@ -1095,18 +1099,19 @@ class LauncherGUI:
                                         font=('Segoe UI', 11), anchor='w', tags='modal_layer')
             speed = self.launcher_settings.get('fast_forward_speed', '3x')
             speed_label = SPEED_TO_LABEL.get(speed, '3x (180 FPS)')
-            pill(342, 212, 206, 38, speed_label + '  ▾',
-                 lambda event: self._toggle_speed_dropdown(left + 342, top + 250, 206))
+            pill(342, 212, 206, 38, speed_label,
+                 lambda event: self._toggle_speed_dropdown(left + 342, top + 250, 206), chevron=True)
             auto = self.launcher_settings.get('auto_fast_forward', False)
             pill(432, 266, 116, 38, 'Bật' if auto else 'Tắt', lambda event: self._on_toggle_auto_ff(), auto)
             hotkey = self.launcher_settings.get('ff_hotkey_label') or qt_key_to_label(self.launcher_settings.get('ff_hotkey_qt', 16777217))
             pill(342, 320, 206, 38, 'Nhấn phím… (Esc để hủy)' if was_capturing else hotkey,
                  lambda event: self._start_hotkey_capture())
         else:
-            pill(32, 212, 516, 43, 'Đồng bộ tiến trình', lambda event: self.cloud_compare(), True)
-            pill(32, 268, 252, 43, 'Mở thư mục game', self.open_save_folders)
+            pill(32, 212, 516, 43, 'Đồng bộ tiến trình', self.open_sync_menu, True)
+            pill(32, 268, 252, 43, 'Mở thư mục game', lambda event: self.open_game_folder())
             pill(296, 268, 252, 43, 'Quét và chuẩn hóa save', lambda event: self.on_click_sync_save())
-            pill(32, 324, 516, 43, 'Tải lại ROM', lambda event: self.trigger_full_download())
+            pill(32, 324, 252, 43, 'Xuất file save', self.open_export_menu)
+            pill(296, 324, 252, 43, 'Mở thư mục backup save', lambda event: self.open_game_folder(BACKUP_DIR))
 
         close = self.canvas.create_text(left + width - 32, top + 36, text='×', fill='#cccccc',
                                         font=('Segoe UI', 20), tags='modal_layer')
@@ -1116,14 +1121,48 @@ class LauncherGUI:
         self.settings_tab = tab
         self.show_settings_overlay()
 
-    def open_save_folders(self, event):
+    def open_export_menu(self, event):
         menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
-        menu.add_command(label='ROM và save', command=self.open_game_folder)
-        menu.add_command(label='Bản sao lưu trên máy', command=lambda: self.open_game_folder(BACKUP_DIR))
+        menu.add_command(label='Save đang chơi trên máy', command=lambda: self.export_save(from_cloud=False))
+        menu.add_command(label='Save trên cloud', command=lambda: self.export_save(from_cloud=True))
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
+
+    def export_save(self, from_cloud):
+        def load():
+            if from_cloud:
+                if self.cloud is None or not self.cloud.account():
+                    raise OSError('Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud.')
+                latest = self.cloud.latest()
+                if latest is None:
+                    raise OSError('Tài khoản chưa có save trên cloud.')
+                return 'Pokemon Legend Black 2 - cloud.sav', latest[1]
+            path = self.detect_and_sync_save()
+            if not path:
+                raise OSError('Máy này chưa có file save để xuất.')
+            source = Path(path)
+            return source.name, source.read_bytes()
+
+        def choose(result):
+            name, data = result
+            destination = filedialog.asksaveasfilename(parent=self.root, initialfile=name, defaultextension='.sav',
+                                                        filetypes=[('Save Pokémon', '*.sav')])
+            if not destination:
+                return
+            target = Path(destination).resolve()
+            canonical_folder = Path(ROM_DIR).resolve()
+            if target.is_relative_to(canonical_folder):
+                messagebox.showerror('Xuất file save', 'Chọn thư mục đích bên ngoài thư mục ROM để giữ nguyên save đang chơi.')
+                return
+
+            def save():
+                write_save(target, data)
+
+            self.cloud_task(save, lambda _: messagebox.showinfo('Xuất file save', 'Đã xuất bản sao save.'))
+
+        self.cloud_task(load, choose)
 
     def open_game_folder(self, folder=ROM_DIR):
         os.makedirs(folder, exist_ok=True)
@@ -1212,6 +1251,7 @@ class LauncherGUI:
         menu = tk.Menu(self.root, tearoff=False)
         menu.add_command(label="Cập nhật ROM", command=self.check_and_update)
         menu.add_command(label=f"Cập nhật Launcher ({APP_VERSION})", command=self.check_launcher_update)
+        menu.add_command(label="Tải lại ROM", command=self.trigger_full_download)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:

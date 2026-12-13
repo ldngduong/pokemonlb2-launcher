@@ -68,18 +68,19 @@ def game_save(rom):
     return rom.with_suffix('.sav')
 
 
-def snapshot(path):
+def snapshot(path, require_valid=True):
     if not path.exists():
         return None
     with path.open('rb') as file:
         before = os.fstat(file.fileno())
-        data = file.read(SIZE + 1)
+        maximum = SIZE if require_valid else 2 * SIZE
+        data = file.read(maximum + 1)
         after = os.fstat(file.fileno())
     named = path.stat()
     if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino) or (
             after.st_size, after.st_mtime_ns, after.st_ino) != (named.st_size, named.st_mtime_ns, named.st_ino):
         raise OSError('Save đang được ghi. Hãy thử lại sau khi game lưu xong.')
-    if not valid_save(data):
+    if len(data) > maximum or (require_valid and not valid_save(data)):
         raise OSError('Tệp chưa phải save hợp lệ của Pokémon Black 2.')
     return data
 
@@ -381,14 +382,14 @@ class WindowsCloudSave:
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             account = self._account(db)
-            if not account or account['account'] != account_id or snapshot(path) != local:
+            if not account or account['account'] != account_id or snapshot(path, require_valid=not restore) != local:
                 raise OSError('Tài khoản hoặc save trong máy vừa thay đổi. Hãy kiểm tra lại.')
             if restore:
                 current = self.latest()
                 if current is None or remote is None or current[0] != remote[0]:
                     raise OSError('Cloud vừa thay đổi. Hãy kiểm tra lại save.')
                 revision, data = current
-                if local is not None:
+                if local is not None and local != data:
                     backup = Path(backup_dir) / f'before-cloud-{sha256(local).hexdigest()[:16]}.sav'
                     if not backup.exists():
                         write_save(backup, local)

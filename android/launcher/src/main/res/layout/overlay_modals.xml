@@ -105,7 +105,7 @@
                     android:background="@drawable/bg_pill_dark"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="MỞ THƯ MỤC GAME"
+                    android:text="Mở thư mục game"
                     android:textAllCaps="false"
                     android:textColor="@color/text_white"
                     android:textSize="13sp" />
@@ -370,7 +370,7 @@
                     android:background="@drawable/bg_pill_dark"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="MỞ THƯ MỤC GAME"
+                    android:text="Mở thư mục game"
                     android:textAllCaps="false"
                     android:textColor="@color/text_white"
                     android:textSize="13sp" />
@@ -383,20 +383,7 @@
                     android:background="@drawable/bg_pill_dark"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="QUÉT &amp; CHUẨN HÓA SAVE"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_white"
-                    android:textSize="13sp" />
-
-                <Button
-                    android:id="@+id/btnSetPickSave"
-                    android:layout_width="match_parent"
-                    android:layout_height="42dp"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_pill_dark"
-                    android:fontFamily="@font/fz_univers_bold"
-                    android:stateListAnimator="@null"
-                    android:text="NHẬP FILE SAVE (.SAV / .DSV)"
+                    android:text="Quét và chuẩn hóa save"
                     android:textAllCaps="false"
                     android:textColor="@color/text_white"
                     android:textSize="13sp" />
@@ -409,22 +396,22 @@
                     android:background="@drawable/bg_pill_dark"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="XUẤT FILE SAVE (.SAV)"
+                    android:text="Xuất file save"
                     android:textAllCaps="false"
                     android:textColor="@color/text_white"
                     android:textSize="13sp" />
 
                 <Button
-                    android:id="@+id/btnSetRedownload"
+                    android:id="@+id/btnSetOpenBackups"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_pill_white"
+                    android:background="@drawable/bg_pill_dark"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="TẢI LẠI TỪ SERVER"
+                    android:text="Mở thư mục backup save"
                     android:textAllCaps="false"
-                    android:textColor="#000000"
+                    android:textColor="@color/text_white"
                     android:textSize="13sp" />
 
                 </LinearLayout>

@@ -65,9 +65,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     private lateinit var btnSetAutoFf: Button
     private lateinit var btnSetOpenFolder: Button
     private lateinit var btnSetSyncSave: Button
-    private lateinit var btnSetPickSave: Button
     private lateinit var btnSetExportSave: Button
-    private lateinit var btnSetRedownload: Button
 
     // Download modal views
     private lateinit var tvDlTitle: TextView
@@ -126,6 +124,7 @@ class LegendLauncherActivity : AppCompatActivity() {
             val source = exportSource
             exportSource = null
             if (uri != null && source != null) exportSaveToUri(uri, source)
+            source?.takeIf { it.parentFile == cloudExportDirectory() }?.delete()
         }
 
     private val launcherUpdates = LauncherUpdates(this)
@@ -238,9 +237,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         btnSetAutoFf = findViewById(R.id.btnSetAutoFf)
         btnSetOpenFolder = findViewById(R.id.btnSetOpenFolder)
         btnSetSyncSave = findViewById(R.id.btnSetSyncSave)
-        btnSetPickSave = findViewById(R.id.btnSetPickSave)
         btnSetExportSave = findViewById(R.id.btnSetExportSave)
-        btnSetRedownload = findViewById(R.id.btnSetRedownload)
 
         tvDlTitle = findViewById(R.id.tvDlTitle)
         pbDownload = findViewById(R.id.pbDownload)
@@ -297,8 +294,12 @@ class LegendLauncherActivity : AppCompatActivity() {
             if (!isDownloadActive) {
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Cập nhật")
-                    .setItems(arrayOf("ROM", "Launcher")) { _, which ->
-                        if (which == 0) checkAndUpdate() else launcherUpdates.check()
+                    .setItems(arrayOf("ROM", "Launcher", "Tải lại ROM")) { _, which ->
+                        when (which) {
+                            0 -> checkAndUpdate()
+                            1 -> launcherUpdates.check()
+                            else -> triggerFullDownload()
+                        }
                     }
                     .show()
             }
@@ -330,11 +331,10 @@ class LegendLauncherActivity : AppCompatActivity() {
             refreshSpeedControls()
         }
         btnSetOpenFolder.setOnClickListener { openGameFolder() }
+        findViewById<View>(R.id.btnSetOpenBackups).setOnClickListener { afterDrasticSave { showLocalBackups() } }
         findViewById<View>(R.id.btnSetCloudSave).setOnClickListener { afterDrasticSave { showCloudSave() } }
-        btnSetSyncSave.setOnClickListener { afterDrasticSave { onClickSyncSave() } }
-        btnSetPickSave.setOnClickListener { afterDrasticSave { pickSaveLauncher.launch(arrayOf("*/*")) } }
+        btnSetSyncSave.setOnClickListener { afterDrasticSave { showSaveImportTools() } }
         btnSetExportSave.setOnClickListener { afterDrasticSave { onClickExportSave() } }
-        btnSetRedownload.setOnClickListener { triggerFullDownload() }
     }
 
     private fun initEnvironment() {
@@ -657,7 +657,12 @@ class LegendLauncherActivity : AppCompatActivity() {
                 "VỀ CÀI ĐẶT", null) { showSettingsOverlay() }
             return
         }
-        showCloudVersions()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Đồng bộ tiến trình")
+            .setItems(arrayOf("Đẩy save lên Cloud", "Kéo save từ Cloud về")) { _, which ->
+                showCloudVersions(restore = which == 1)
+            }
+            .setNegativeButton("Hủy", null).show()
     }
 
     private fun showCloudAccount() {
@@ -693,66 +698,55 @@ class LegendLauncherActivity : AppCompatActivity() {
         return File(romDir, rom.nameWithoutExtension + ".sav")
     }
 
-    private fun readCloudLocal(file: File): ByteArray? = if (file.isFile) {
-        DraSticGameFiles.readSave(file.inputStream())
-    } else null
+    private fun readCloudLocal(file: File, normalize: Boolean): ByteArray? {
+        if (!file.isFile) return null
+        if (normalize) return DraSticGameFiles.readSave(file.inputStream())
+        if (file.length() > 1024 * 1024) throw java.io.IOException("Tệp save trên máy có dung lượng bất thường.")
+        return file.readBytes()
+    }
 
-    private fun showCloudVersions() {
+    private fun showCloudVersions(restore: Boolean) {
         val canonical = runCatching { cloudCanonical() }.getOrElse {
             cloudMessage(it.message ?: "Không tìm thấy ROM.")
             return
         }
-        runCloudWork({ readCloudLocal(canonical) to cloud.latest() }) { (local, remote) ->
-            if (remote == null && local == null) {
-                cloudMessage("Chưa có save. Hãy lưu trong game để bắt đầu đồng bộ.")
+        runCloudWork({ readCloudLocal(canonical, normalize = !restore) to cloud.latest() }) { (local, remote) ->
+            if (restore && remote == null) {
+                cloudMessage("Tài khoản này chưa có save trên Cloud.")
                 return@runCloudWork
             }
-            if (local != null && remote != null && local.contentEquals(remote.data)) {
+            if (!restore && local == null) {
+                cloudMessage("Máy này chưa có save. Hãy lưu trong game trước.")
+                return@runCloudWork
+            }
+            val title = if (restore) "KÉO SAVE TỪ CLOUD VỀ" else "ĐẨY SAVE LÊN CLOUD"
+            val description = if (restore) "Save đang chơi trên máy được sao lưu trước khi thay."
+                else "Dùng tiến trình trên máy này làm bản Cloud mới nhất."
+            val action = if (restore) "KÉO SAVE VỀ" else "ĐẨY SAVE LÊN"
+            showDarkDialog(title, description, action, "HỦY") {
                 runCloudWork({
-                    if (canonical != cloudCanonical() || readCloudLocal(canonical)?.contentEquals(local) != true) {
-                        throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                    if (canonical != cloudCanonical() || drastic.hasPendingSave()) {
+                        throw java.io.IOException("ROM đã thay đổi. Hãy thử lại.")
                     }
-                    cloud.keepLocal(local, remote.revision)
-                }) { cloudMessage("Save trong máy đã khớp với cloud.") }
-                return@runCloudWork
-            }
-            val options = mutableListOf<Pair<String, () -> Unit>>()
-            if (remote != null) options.add("Khôi phục từ cloud" to {
-                showDarkDialog("KHÔI PHỤC SAVE", "Tải save từ cloud. Save hiện tại được sao lưu trước khi thay.", "KHÔI PHỤC", "HỦY") {
-                    runCloudWork({
+                    val current = readCloudLocal(canonical, normalize = !restore)
+                    val unchanged = if (local == null) current == null else current?.contentEquals(local) == true
+                    if (!unchanged) throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                    if (restore && remote != null) {
                         cloud.restore(remote.revision) { raw ->
-                            if (canonical != cloudCanonical() || drastic.hasPendingSave()) throw java.io.IOException("ROM đã thay đổi. Hãy thử lại.")
-                            val current = readCloudLocal(canonical)
-                            val unchanged = if (local == null) current == null else current?.contentEquals(local) == true
-                            if (!unchanged) {
-                                throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
-                            }
-                            if (current != null) {
+                            if (current != null && !current.contentEquals(raw)) {
                                 val backup = File(backupDir, "before-cloud-${CloudSave.hex(current).take(16)}.sav")
                                 if (!backup.isFile) DraSticGameFiles.writeSave(backup, current)
                             }
                             DraSticGameFiles.writeSave(canonical, raw)
                         }
-                    }) { cloudMessage("Đã khôi phục save. Bạn có thể vào game và chọn Continue.") }
-                }
-            })
-            if (local != null) options.add("Giữ save trên máy và tải lên" to {
-                showDarkDialog("TẢI SAVE LÊN CLOUD", "Dùng tiến trình trên máy này làm bản cloud mới nhất.", "TẢI LÊN", "HỦY") {
-                    runCloudWork({
-                        val current = readCloudLocal(canonical)
-                        if (canonical != cloudCanonical() || current == null || !current.contentEquals(local)) {
-                            throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
-                        }
+                    } else if (current != null) {
                         cloud.keepLocal(current, remote?.revision ?: "0")
-                    }) { cloudMessage("Đã đồng bộ save lên cloud.") }
+                    }
+                }) {
+                    cloudMessage(if (restore) "Đã kéo save về máy. Bạn có thể tiếp tục trong game."
+                        else "Đã đẩy save lên Cloud.")
                 }
-            })
-            val cloudDate = remote?.updated?.takeIf { it > 0 }
-                ?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it * 1000)) }
-            val title = cloudDate?.let { "Save cloud · $it" } ?: "Chọn tiến trình"
-            androidx.appcompat.app.AlertDialog.Builder(this).setTitle(title)
-                .setItems(options.map { it.first }.toTypedArray()) { _, index -> options[index].second() }
-                .setNegativeButton("Đóng", null).show()
+            }
         }
     }
 
@@ -1034,7 +1028,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         showDarkDialog(
             title = "VỊ TRÍ THƯ MỤC GAME",
             body = "Đường dẫn thư mục chứa ROM & Save đã được sao chép:\n${romDir.absolutePath}\n\n" +
-                "Trên Android 11+, bạn nên dùng trực tiếp nút [CHỌN FILE ROM], [NHẬP FILE SAVE] hoặc [XUẤT FILE SAVE] ngay trong ứng dụng để thao tác nhanh và không cần cấp quyền bộ nhớ.",
+                "Dùng Cài đặt → Save để nhập, xuất hoặc mở các bản sao lưu trong ứng dụng.",
             primaryText = "ĐÃ HIỂU",
             secondaryText = null,
         )
@@ -1067,42 +1061,63 @@ class LegendLauncherActivity : AppCompatActivity() {
         }
     }
 
+    private fun showSaveImportTools() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Quét và chuẩn hóa save")
+            .setItems(arrayOf("Quét thư mục game", "Nhập file save (.sav / .dsv)")) { _, item ->
+                if (item == 0) onClickSyncSave() else pickSaveLauncher.launch(arrayOf("*/*"))
+            }
+            .setNegativeButton("Hủy", null).show()
+    }
+
     private fun onClickExportSave() {
         val (romFile, _) = getCurrentRomInfo()
         val current = detectAndSyncSave(romFile)?.takeIf { it.isFile }
-        val backups = backupDir.listFiles()?.filter {
-            it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("sav", "bak") &&
-                !it.name.startsWith("drastic-recovery-") && it.length() in 524288L..525312L
-        }?.sortedByDescending { it.lastModified() }.orEmpty()
-        if (current == null && backups.isEmpty()) {
-            showDarkDialog(
-                title = "CHƯA CÓ FILE SAVE",
-                body = "Chưa có file save (.sav) để xuất. Hãy vào game chơi và lưu game (Save trong menu game) trước nhé!",
-                primaryText = "VỀ CÀI ĐẶT",
-                secondaryText = null,
-            ) {
-                showSettingsOverlay()
-            }
-            return
-        }
-        if (backups.isEmpty()) {
-            current?.let(::exportSave)
-            return
-        }
-        val backupPicker = {
-            val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
-            val options = backups.map { "${format.format(Date(it.lastModified()))} · ${it.nameWithoutExtension}" }
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Xuất bản sao lưu")
-                .setItems(options.toTypedArray()) { _, item -> exportSave(backups[item]) }
-                .setNegativeButton("Hủy", null).show()
-        }
-        if (current == null) backupPicker() else androidx.appcompat.app.AlertDialog.Builder(this)
+        androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Xuất file save")
-            .setItems(arrayOf("Save hiện tại", "Bản sao lưu trên máy")) { _, item ->
-                if (item == 0) exportSave(current) else backupPicker()
+            .setItems(arrayOf("Save đang chơi trên máy", "Save trên cloud")) { _, item ->
+                if (item == 0) {
+                    if (current != null) exportSave(current)
+                    else cloudMessage("Máy này chưa có file save để xuất.")
+                } else {
+                    exportCloudSave()
+                }
             }
             .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun showLocalBackups() {
+        val backups = backupDir.listFiles()?.filter {
+            it.isFile && it.extension.lowercase(Locale.ROOT) in setOf("sav", "bak") &&
+                !it.name.startsWith("drastic-recovery-")
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (backups.isEmpty()) {
+            cloudMessage("Máy này chưa có bản sao lưu cũ.")
+            return
+        }
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+        val options = backups.map { "${format.format(Date(it.lastModified()))} · ${it.nameWithoutExtension}" }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Thư mục backup save")
+            .setItems(options.toTypedArray()) { _, item -> exportSave(backups[item]) }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun cloudExportDirectory() = File(cacheDir, "cloud-export")
+
+    private fun exportCloudSave() {
+        if (cloud.account() == null) {
+            cloudMessage("Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud.")
+            return
+        }
+        runCloudWork({
+            val remote = cloud.latest() ?: throw java.io.IOException("Tài khoản chưa có save trên cloud.")
+            val cache = cloudExportDirectory()
+            if (!cache.isDirectory && !cache.mkdirs()) throw java.io.IOException("Không tạo được tệp xuất save.")
+            val source = File(cache, "Pokemon Legend Black 2 - cloud.sav")
+            DraSticGameFiles.writeSave(source, remote.data)
+            source
+        }) { exportSave(it) }
     }
 
     private fun exportSave(source: File) {
@@ -1177,7 +1192,8 @@ class LegendLauncherActivity : AppCompatActivity() {
     private fun exportSaveToUri(destUri: Uri, sav: File) {
         try {
             val parent = sav.canonicalFile.parentFile
-            if (!sav.isFile || (parent != romDir.canonicalFile && parent != backupDir.canonicalFile)) {
+            if (!sav.isFile || (parent != romDir.canonicalFile && parent != backupDir.canonicalFile &&
+                    parent != cloudExportDirectory().canonicalFile)) {
                 throw IllegalStateException("Không tìm thấy file save đã chọn.")
             }
             val data = sav.readBytes()

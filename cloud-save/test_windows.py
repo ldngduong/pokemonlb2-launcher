@@ -65,3 +65,13 @@ class WindowsQueueTest(TestCase):
         self.assertEqual(self.path.read_bytes(), remote)
         name = 'before-cloud-' + hashlib.sha256(local).hexdigest()[:16] + '.sav'
         self.assertEqual((backups / name).read_bytes(), local)
+
+    def test_restoring_cloud_recovers_from_a_corrupt_local_save(self):
+        local, remote = b'incomplete local save', make_save(1)
+        self.path.write_bytes(local)
+        backups = self.root / 'backups'
+        choice = ('1' * 32, remote)
+        with patch.object(self.cloud, 'latest', return_value=choice):
+            self.cloud.choose(self.account['account'], self.path, local, choice, backups, True)
+        self.assertEqual(self.path.read_bytes(), remote)
+        self.assertEqual(next(backups.glob('before-cloud-*.sav')).read_bytes(), local)
