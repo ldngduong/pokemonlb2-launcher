@@ -39,7 +39,7 @@ class CloudSaveTest(TestCase):
         self.addCleanup(self.temp.cleanup)
         self.bucket = MemoryBucket()
         self.app = Service(self.temp.name, 'https://save.example', 'client', 'secret', self.bucket,
-                           lambda code, verifier: (code, 'same-email@example.com'))
+                           lambda code, verifier: (code, 'same-email@example.com', 'Test Player'))
 
     def request(self, method, url, body=None, token='', base=''):
         path = urlsplit(url)
@@ -84,8 +84,21 @@ class CloudSaveTest(TestCase):
         self.assertEqual(self.request('POST', '/v1/oauth/claim', {'claim': claim, 'proof': wrong_proof})[0], 400)
         self.assertEqual(self.request('GET', '/oauth/google/callback?state=' + state + '&code=account-a')[0], 400)
         request = {'claim': claim, 'proof': proof}
-        self.assertEqual(self.request('POST', '/v1/oauth/claim', request)[0], 200)
+        status, _, claimed = self.request('POST', '/v1/oauth/claim', request)
+        self.assertEqual(status, 200)
+        self.assertEqual(claimed['name'], 'Test Player')
         self.assertEqual(self.request('POST', '/v1/oauth/claim', request)[0], 400)
+
+    def test_windows_oauth_returns_only_to_loopback(self):
+        app = 'com.legendblack2.app.windows'
+        for port in (80, 65536, '8080', 'other.example'):
+            self.assertEqual(self.request('POST', '/v1/oauth/start', {'app': app, 'redirectPort': port})[0], 400)
+        status, _, result = self.request('POST', '/v1/oauth/start', {'app': app, 'redirectPort': 45142})
+        self.assertEqual(status, 200)
+        state = parse_qs(urlsplit(result['authorizationUrl']).query)['state'][0]
+        status, _, result = self.request('GET', '/oauth/google/callback?state=' + state + '&code=windows-qa')
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="http://127.0.0.1:45142/oauth/finish?claim=', result)
 
     def test_invalid_save_and_no_implicit_overwrite(self):
         token = self.login('account-a')

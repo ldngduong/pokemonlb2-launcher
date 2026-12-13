@@ -60,7 +60,7 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     // Settings modal views
     private lateinit var btnSettingsCloseX: TextView
-    private lateinit var tvSettingsSubtitle: TextView
+    private var settingsOnSpeed = false
     private lateinit var btnSetFfSpeed: Button
     private lateinit var btnSetAutoFf: Button
     private lateinit var btnSetOpenFolder: Button
@@ -225,7 +225,6 @@ class LegendLauncherActivity : AppCompatActivity() {
         btnMissingClose = findViewById(R.id.btnMissingClose)
 
         btnSettingsCloseX = findViewById(R.id.btnSettingsCloseX)
-        tvSettingsSubtitle = findViewById(R.id.tvSettingsSubtitle)
         btnSetFfSpeed = findViewById(R.id.btnSetFfSpeed)
         btnSetAutoFf = findViewById(R.id.btnSetAutoFf)
         btnSetOpenFolder = findViewById(R.id.btnSetOpenFolder)
@@ -312,6 +311,9 @@ class LegendLauncherActivity : AppCompatActivity() {
 
         // Settings overlay
         btnSettingsCloseX.setOnClickListener { closeOverlay() }
+        findViewById<View>(R.id.btnSettingsAccount).setOnClickListener { showCloudAccount() }
+        findViewById<View>(R.id.btnSettingsSaveTab).setOnClickListener { selectSettingsTab(false) }
+        findViewById<View>(R.id.btnSettingsSpeedTab).setOnClickListener { selectSettingsTab(true) }
         btnSetFfSpeed.setOnClickListener { showSpeedDropdownMenu(it) }
         btnSetAutoFf.setOnClickListener {
             val next = !SpeedSettings.isAutoFastForwardEnabled(this)
@@ -506,14 +508,30 @@ class LegendLauncherActivity : AppCompatActivity() {
     }
 
     private fun showSettingsOverlay() {
-        val (_, ver) = getCurrentRomInfo()
-        val verDisplay = ver.ifEmpty { "Chưa có ROM" }
-        val saveTxt = currentSaveInfo?.let { "${it.name} (${it.sizeKb} KB)" }
-            ?: "Chưa có file save trong thư mục Game"
-
-        tvSettingsSubtitle.text = "Phiên bản: $verDisplay   •   Save: $saveTxt"
+        val account = cloud.account()
+        val name = account?.name?.ifBlank { account.email.substringBefore('@') } ?: "Chưa đăng nhập"
+        findViewById<TextView>(R.id.tvSettingsAccountName).text = name
+        findViewById<TextView>(R.id.tvSettingsAccountEmail).text = account?.email ?: "Đăng nhập bằng Google"
+        findViewById<TextView>(R.id.tvSettingsAccountInitial).text = if (account == null) "G" else name.take(1).uppercase()
+        selectSettingsTab(settingsOnSpeed)
         refreshSpeedControls()
         openModalCard(cardSettings)
+    }
+
+    private fun selectSettingsTab(speed: Boolean) {
+        settingsOnSpeed = speed
+        findViewById<View>(R.id.settingsSpeedPane).visibility = if (speed) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.settingsSavePane).visibility = if (speed) View.GONE else View.VISIBLE
+        val saveTab = findViewById<Button>(R.id.btnSettingsSaveTab)
+        val speedTab = findViewById<Button>(R.id.btnSettingsSpeedTab)
+        val active = if (speed) speedTab else saveTab
+        val inactive = if (speed) saveTab else speedTab
+        active.setBackgroundResource(R.drawable.bg_pill_white)
+        active.setTextColor(android.graphics.Color.BLACK)
+        active.isSelected = true
+        inactive.setBackgroundResource(R.drawable.bg_pill_dark)
+        inactive.setTextColor(android.graphics.Color.WHITE)
+        inactive.isSelected = false
     }
 
     private fun refreshSpeedControls() {
@@ -616,29 +634,36 @@ class LegendLauncherActivity : AppCompatActivity() {
             cloudMessage("Chưa hoàn thành đăng nhập Google. Bạn có thể thử lại từ Cài đặt.")
             return
         }
-        runCloudWork({ cloud.completeSignIn(uri) }) { showCloudSave() }
+        runCloudWork({ cloud.completeSignIn(uri) }) { showSettingsOverlay() }
     }
 
     private fun cloudMessage(message: String) {
-        showDarkDialog("ĐỒNG BỘ SAVE GOOGLE", message, "ĐÓNG", null) {}
+        showDarkDialog("ĐỒNG BỘ TIẾN TRÌNH", message, "ĐÓNG", null) {}
     }
 
     private fun showCloudSave() {
         if (isDownloadActive || drasticBusy.get()) return
-        val account = cloud.account()
-        if (account == null) {
-            showDarkDialog("ĐỒNG BỘ SAVE GOOGLE",
-                "Đăng nhập để tự sao lưu mỗi lần lưu trong game. Dùng cùng tài khoản để khôi phục trên máy khác.",
-                "ĐĂNG NHẬP GOOGLE", "ĐÓNG") { beginCloudSignIn() }
+        if (cloud.account() == null) {
+            showDarkDialog("ĐỒNG BỘ TIẾN TRÌNH", "Bấm thẻ tài khoản trong Cài đặt để đăng nhập.",
+                "VỀ CÀI ĐẶT", null) { showSettingsOverlay() }
             return
         }
-        val actions = arrayOf("Kiểm tra và chọn save", "Đăng nhập lại", "Đăng xuất")
+        showCloudVersions()
+    }
+
+    private fun showCloudAccount() {
+        if (isDownloadActive || drasticBusy.get()) return
+        val account = cloud.account()
+        if (account == null) {
+            beginCloudSignIn()
+            return
+        }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(account.email)
             .setMessage(cloud.describe(account))
-            .setPositiveButton(actions[0]) { _, _ -> showCloudVersions() }
-            .setNeutralButton(actions[1]) { _, _ -> beginCloudSignIn() }
-            .setNegativeButton(actions[2]) { _, _ ->
+            .setPositiveButton("Đóng", null)
+            .setNeutralButton("Đăng nhập lại") { _, _ -> beginCloudSignIn() }
+            .setNegativeButton("Đăng xuất") { _, _ ->
                 runCloudWork({ cloud.signOut() }) { revoked ->
                     cloudMessage(if (revoked) "Đã đăng xuất. Save trong máy vẫn còn."
                     else "Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên.")

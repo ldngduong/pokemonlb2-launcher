@@ -97,7 +97,7 @@ class Service:
                 CREATE TABLE IF NOT EXISTS flows (
                     state TEXT PRIMARY KEY, proof TEXT UNIQUE NOT NULL, app TEXT NOT NULL,
                     verifier TEXT NOT NULL, created INTEGER NOT NULL, claim TEXT,
-                    subject TEXT, email TEXT
+                    subject TEXT, email TEXT, name TEXT
                 );
                 CREATE INDEX IF NOT EXISTS flows_created ON flows(created);
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -110,6 +110,8 @@ class Service:
                 CREATE INDEX IF NOT EXISTS save_history ON saves(subject);
                 CREATE TABLE IF NOT EXISTS pending_delete (object_key TEXT PRIMARY KEY);
             ''')
+            if 'name' not in {column['name'] for column in db.execute('PRAGMA table_info(flows)')}:
+                db.execute('ALTER TABLE flows ADD COLUMN name TEXT')
 
     @contextmanager
     def db(self):
@@ -128,7 +130,8 @@ class Service:
         subject, email = user.get('sub'), user.get('email')
         if not isinstance(subject, str) or not subject or not isinstance(email, str) or user.get('email_verified') is not True:
             raise ValueError('Google account has no verified email')
-        return subject, email
+        name = user.get('name')
+        return subject, email, name.strip()[:120] if isinstance(name, str) else ''
 
     def start(self, app, port=None):
         if app == WINDOWS_APP and type(port) is int and 1024 <= port <= 65535:
@@ -146,11 +149,11 @@ class Service:
             db.execute('DELETE FROM flows WHERE created <= ?', (now - FLOW_TTL,))
             if db.execute('SELECT COUNT(*) FROM flows WHERE created > ?', (now - 60,)).fetchone()[0] >= 120:
                 raise Failure('429 Too Many Requests', 'try_later')
-            db.execute('INSERT INTO flows VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)',
+            db.execute('INSERT INTO flows(state, proof, app, verifier, created) VALUES (?, ?, ?, ?, ?)',
                        (token_hash(state), token_hash(proof), destination, verifier, now))
         challenge = base64.urlsafe_b64encode(sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode()
         query = urlencode(dict(client_id=self.client_id, redirect_uri=self.callback, response_type='code',
-                               scope='openid email', state=state, prompt='select_account',
+                               scope='openid email profile', state=state, prompt='select_account',
                                code_challenge=challenge, code_challenge_method='S256'))
         return {'authorizationUrl': GOOGLE_AUTH + '?' + query, 'proof': proof, 'expiresIn': FLOW_TTL}
 
@@ -171,13 +174,13 @@ class Service:
         if query.get('error') or not code or len(code) > 4096:
             return destination + '?error=cancelled'
         try:
-            subject, email = self.exchange(code, flow['verifier'])
+            subject, email, name = self.exchange(code, flow['verifier'])
         except (URLError, ValueError, KeyError, OSError):
             return destination + '?error=google'
         claim = secrets.token_urlsafe(32)
         with self.db() as db:
-            db.execute('UPDATE flows SET claim=?, subject=?, email=? WHERE state=?',
-                       (token_hash(claim), subject, email, state))
+            db.execute('UPDATE flows SET claim=?, subject=?, email=?, name=? WHERE state=?',
+                       (token_hash(claim), subject, email, name, state))
         return destination + '?' + urlencode({'claim': claim})
 
     def claim(self, proof, claim):
@@ -193,7 +196,8 @@ class Service:
             db.execute('DELETE FROM sessions WHERE expires<=?', (now,))
             db.execute('INSERT INTO sessions VALUES (?, ?, ?, ?)',
                        (token_hash(token), flow['subject'], flow['email'], now + SESSION_TTL))
-        return {'token': token, 'account': sha256(flow['subject'].encode()).hexdigest(), 'email': flow['email']}
+        return {'token': token, 'account': sha256(flow['subject'].encode()).hexdigest(),
+                'email': flow['email'], 'name': flow['name'] or ''}
 
     def session(self, db, authorization):
         try:

@@ -124,7 +124,7 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <!-- 2. SETTINGS MODAL ("CÀI ĐẶT & QUẢN LÝ") -->
+            <!-- 2. SETTINGS MODAL -->
             <LinearLayout
                 android:id="@+id/cardSettings"
                 android:layout_width="match_parent"
@@ -146,7 +146,7 @@
                         android:layout_height="wrap_content"
                         android:fontFamily="@font/fz_univers_bold"
                         android:paddingEnd="36dp"
-                        android:text="CÀI ĐẶT &amp; QUẢN LÝ"
+                        android:text="Cài đặt"
                         android:textColor="@color/text_white"
                         android:textSize="20sp" />
 
@@ -161,35 +161,107 @@
                         android:textSize="18sp" />
                 </FrameLayout>
 
-                <TextView
-                    android:id="@+id/tvSettingsSubtitle"
+                <LinearLayout
+                    android:id="@+id/btnSettingsAccount"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:fontFamily="@font/fz_univers"
-                    android:text="Phiên bản: Chưa có ROM • Save: Chưa có file save trong thư mục Game"
-                    android:textColor="@color/text_slate"
-                    android:textSize="12sp" />
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_speed_panel"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="12dp">
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginVertical="14dp"
-                    android:background="@color/border_card" />
+                    <TextView
+                        android:id="@+id/tvSettingsAccountInitial"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_pill_muted"
+                        android:fontFamily="@font/fz_univers_bold"
+                        android:gravity="center"
+                        android:text="G"
+                        android:textColor="@color/text_white"
+                        android:textSize="16sp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/fz_univers_bold"
-                    android:text="TỐC ĐỘ GAME (FAST FORWARD)"
-                    android:textColor="@color/text_white"
-                    android:textSize="11sp" />
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvSettingsAccountName"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/fz_univers_bold"
+                            android:maxLines="1"
+                            android:text="Chưa đăng nhập"
+                            android:textColor="@color/text_white"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/tvSettingsAccountEmail"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/fz_univers"
+                            android:maxLines="1"
+                            android:text="Đăng nhập bằng Google"
+                            android:textColor="@color/text_slate"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="28dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end|center_vertical"
+                        android:text="›"
+                        android:textColor="@color/text_slate"
+                        android:textSize="24sp" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="12dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="14dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnSettingsSaveTab"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_pill_white"
+                        android:fontFamily="@font/fz_univers_bold"
+                        android:stateListAnimator="@null"
+                        android:text="Save"
+                        android:textAllCaps="false"
+                        android:textColor="#000000" />
+
+                    <Button
+                        android:id="@+id/btnSettingsSpeedTab"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_pill_dark"
+                        android:fontFamily="@font/fz_univers_bold"
+                        android:stateListAnimator="@null"
+                        android:text="Tốc độ"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_white" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/settingsSpeedPane"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone"
                     android:background="@drawable/bg_speed_panel"
                     android:orientation="vertical"
                     android:paddingStart="14dp"
@@ -272,17 +344,23 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <LinearLayout
+                    android:id="@+id/settingsSavePane"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
                 <Button
                     android:id="@+id/btnSetCloudSave"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:layout_marginBottom="10dp"
-                    android:background="@drawable/bg_pill_dark"
+                    android:background="@drawable/bg_pill_white"
                     android:fontFamily="@font/fz_univers_bold"
                     android:stateListAnimator="@null"
-                    android:text="ĐỒNG BỘ SAVE GOOGLE"
+                    android:text="Đồng bộ tiến trình"
                     android:textAllCaps="false"
-                    android:textColor="@color/text_white"
+                    android:textColor="#000000"
                     android:textSize="13sp" />
 
                 <Button
@@ -349,14 +427,7 @@
                     android:textColor="#000000"
                     android:textSize="13sp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:fontFamily="@font/fz_univers"
-                    android:text="Lưu ý: Dùng [Nhập File Save] hoặc [Xuất File Save] để chuyển tiến trình mượt mà giữa PC và Android."
-                    android:textColor="@color/text_muted"
-                    android:textSize="11sp" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 3. DOWNLOAD PROGRESS MODAL -->

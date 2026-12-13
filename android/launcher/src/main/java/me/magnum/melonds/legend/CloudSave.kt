@@ -34,7 +34,7 @@ internal class CloudSave(context: Context) {
     private val flow = AtomicFile(File(dir, "sign-in"))
     private val prefs = app.getSharedPreferences("legend_cloud_sync", Context.MODE_PRIVATE)
 
-    data class Account(val id: String, val email: String, val token: String)
+    data class Account(val id: String, val email: String, val token: String, val name: String)
     data class Remote(val data: ByteArray, val revision: String, val updated: Long)
 
     class HttpFailure(val status: Int, val code: String) : IOException(
@@ -48,7 +48,9 @@ internal class CloudSave(context: Context) {
     )
 
     fun account(): Account? = synchronized(lock) {
-        readSecret(credentials)?.let { Account(it.getString("account"), it.getString("email"), it.getString("token")) }
+        readSecret(credentials)?.let {
+            Account(it.getString("account"), it.getString("email"), it.getString("token"), it.optString("name"))
+        }
     }
 
     fun signInUrl(): Uri = synchronized(networkLock) {
