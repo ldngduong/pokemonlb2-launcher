@@ -14,6 +14,8 @@ import java.util.Arrays;
 final class EmbeddedRelay extends Thread {
     private static final int MAX_PAYLOAD = 1536;
     private final File root;
+    private volatile Channel controlChannel;
+    private volatile Channel battleChannel;
 
     EmbeddedRelay(File root) {
         super("legend-embedded-network");
@@ -22,6 +24,8 @@ final class EmbeddedRelay extends Thread {
 
     @Override public void run() {
         try (Channel control = new Channel(root, 1); Channel battle = new Channel(root, 2)) {
+            controlChannel = control;
+            battleChannel = battle;
             while (!isInterrupted()) {
                 control.poll();
                 battle.poll();
@@ -31,7 +35,16 @@ final class EmbeddedRelay extends Thread {
             interrupt();
         } catch (IOException error) {
             Log.e("EmbeddedDraStic", "Relay stopped", error);
+        } finally {
+            controlChannel = null;
+            battleChannel = null;
         }
+    }
+
+    boolean hasOpenConnection() {
+        Channel control = controlChannel;
+        Channel battle = battleChannel;
+        return (control != null && control.socket != null) || (battle != null && battle.socket != null);
     }
 
     private static final class Channel implements AutoCloseable {
@@ -40,7 +53,7 @@ final class EmbeddedRelay extends Thread {
         private final byte[] request = new byte[16 + MAX_PAYLOAD];
         private final byte[] received = new byte[MAX_PAYLOAD];
         private int lastSession, lastTicket;
-        private Socket socket;
+        private volatile Socket socket;
 
         Channel(File root, int slot) throws IOException {
             String stem = "legend-private-" + slot;

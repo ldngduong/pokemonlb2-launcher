@@ -3,6 +3,9 @@ package me.magnum.melonds.legend;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 
 import java.io.ByteArrayInputStream;
@@ -17,6 +20,7 @@ import java.util.Arrays;
 
 final class DraSticSession {
     static final String ROM = "embedded_rom";
+    static final String ROM_REVISION = "embedded_rom_revision";
     static final String SPEED = "embedded_speed";
     static final String AUTO_FAST_FORWARD = "embedded_auto_fast_forward";
     static final String ONLINE = "embedded_online";
@@ -34,6 +38,33 @@ final class DraSticSession {
     boolean hasPendingSave() { return preferences.contains("pending_save"); }
 
     static File dataDirectory(Context context) { return new File(context.getFilesDir(), "drastic-game"); }
+
+    static File prepareSavestateDirectory(File data, String revision) throws IOException {
+        if (revision == null || !revision.matches("[a-f0-9]{64}")) {
+            throw new IOException("Không xác định được phiên bản ROM DraStic.");
+        }
+        File directory = new File(data, "state-slots/" + revision);
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException("Không tạo được thư mục trạng thái DraStic.");
+        }
+        // The core also opens savestates directly by path, outside its Java path cache.
+        File nativePath = new File(data, "savestates");
+        File nextLink = new File(data, "savestates-next");
+        try {
+            if (nativePath.getCanonicalFile().equals(directory.getCanonicalFile())) return directory;
+            if (nativePath.isDirectory() && OsConstants.S_ISDIR(Os.lstat(nativePath.getPath()).st_mode)) {
+                File legacy = File.createTempFile("savestates-unversioned-", ".bak", data);
+                if (!legacy.delete()) throw new IOException("Không chuẩn bị được thư mục sao lưu trạng thái cũ.");
+                Os.rename(nativePath.getPath(), legacy.getPath());
+            }
+            nextLink.delete();
+            Os.symlink(directory.getAbsolutePath(), nextLink.getPath());
+            Os.rename(nextLink.getPath(), nativePath.getPath());
+            return directory;
+        } catch (ErrnoException failure) {
+            throw new IOException("Không mở được thư mục trạng thái DraStic.", failure);
+        }
+    }
 
     Intent prepare(File source, File romDir, File backupDir, String speed, boolean autoFastForward) throws IOException {
         File data = dataDirectory(context);
@@ -87,6 +118,7 @@ final class DraSticSession {
         }
         return new Intent(context, DraSticEmbeddedActivity.class)
                 .putExtra(ROM, adapted.getAbsolutePath())
+                .putExtra(ROM_REVISION, revision)
                 .putExtra(SPEED, speed)
                 .putExtra(AUTO_FAST_FORWARD, autoFastForward)
                 .putExtra(CLOUD_ACCOUNT, cloudAccount)

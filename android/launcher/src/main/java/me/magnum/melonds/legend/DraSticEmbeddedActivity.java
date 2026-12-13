@@ -22,6 +22,8 @@ import android.media.AudioManager;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.FileObserver;
+import android.text.format.DateUtils;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -40,10 +42,14 @@ import androidx.core.view.WindowInsetsCompat;
 import com.dsemu.drastic.DraSticJNI;
 import com.dsemu.drastic.filesystem.DraSticPathCache;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import me.magnum.melonds.R;
 
 public final class DraSticEmbeddedActivity extends Activity implements InputManager.InputDeviceListener {
@@ -57,6 +63,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private static final int DIRECTION_PAD = 13;
     private static final int SPEED_BUTTON = 14;
     private static final int MENU_BUTTON = 15;
+    private static final int SAVESTATE_SLOTS = 9;
+    private static final byte[] SAVESTATE_MAGIC = "DraStic-SaveState".getBytes(StandardCharsets.US_ASCII);
     private static final int OVERLAY_GAP = -2;
     private static final int[] FACE_KEYS = {0, 1, 10, 11};
     private static final String[] LABELS = {"A", "B", "SELECT", "START", "", "", "", "", "R", "L", "X", "Y"};
@@ -78,6 +86,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private int touch;
     private ShellColor shellColor;
     private boolean useJoystick;
+    private boolean soundEnabled;
+    private boolean fullPortraitTouchscreen;
+    private boolean stateInProgress;
+    private File savestateDir;
 
     private enum ShellColor {
         KYUREM("Kyurem", 0xff15283e, 0xff99dcf3),
@@ -122,6 +134,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
         String storedColor = getPreferences(MODE_PRIVATE).getString("shell_color", ShellColor.KYUREM.name());
         useJoystick = getPreferences(MODE_PRIVATE).getBoolean("virtual_joystick", false);
+        soundEnabled = getPreferences(MODE_PRIVATE).getBoolean("game_sound", true);
+        fullPortraitTouchscreen = getPreferences(MODE_PRIVATE).getBoolean("full_portrait_touchscreen", false);
         shellColor = ShellColor.KYUREM;
         for (ShellColor color : ShellColor.values()) {
             if (color.name().equals(storedColor)) shellColor = color;
@@ -143,7 +157,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         if (romPath == null) { finish(); return; }
         File rom = new File(romPath);
         try {
-            for (String folder : new String[]{"backup", "scripts", "config", "system", "savestates", "cheats", "user"}) {
+            for (String folder : new String[]{"backup", "scripts", "config", "system", "cheats", "user"}) {
                 new File(root, folder).mkdirs();
             }
             copyAsset(root, "game_database.xml", "game_database.xml");
@@ -151,12 +165,14 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             copyAsset(root, "drastic_bios_arm7.bin", "system/drastic_bios_arm7.bin");
             copyAsset(root, "drastic_bios_arm9.bin", "system/drastic_bios_arm9.bin");
             if (!rom.isFile()) throw new IOException("Không tìm thấy ROM DraStic.");
+            String revision = getIntent().getStringExtra(DraSticSession.ROM_REVISION);
+            savestateDir = DraSticSession.prepareSavestateDirectory(root, revision);
             DraSticPathCache.configure(root, rom);
             DraSticJNI.onInit(this, 109, Build.VERSION.SDK_INT);
             Log.i("EmbeddedDraStic", "Loaded DraStic " + DraSticJNI.getVersionString(0));
             DraSticJNI.setFirmwareUserdata("Legend", 0x070701);
             DraSticJNI.setAutosaveInterval(0);
-            DraSticJNI.setAudioVolume(100);
+            DraSticJNI.setAudioVolume(soundEnabled ? 100 : 0);
             if (online) {
                 relay = new EmbeddedRelay(root);
                 relay.start();
@@ -302,13 +318,146 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void showGameMenu() {
+        if (stateInProgress) return;
         new AlertDialog.Builder(this).setTitle("Menu")
-                .setItems(new String[]{"Giao diện", useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
+                .setItems(new String[]{"Lưu trạng thái", "Tải trạng thái",
+                        soundEnabled ? "Tiếng game · Bật" : "Tiếng game · Tắt",
+                        "Bố cục màn dọc", "Giao diện", useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
                         "Thoát về launcher"}, (dialog, choice) -> {
-                    if (choice == 0) chooseShellColor();
-                    else if (choice == 1) chooseDirectionControl();
-                    else confirmExit();
+                    switch (choice) {
+                        case 0: chooseSavestate(true); break;
+                        case 1: chooseSavestate(false); break;
+                        case 2: toggleSound(); break;
+                        case 3: choosePortraitLayout(); break;
+                        case 4: chooseShellColor(); break;
+                        case 5: chooseDirectionControl(); break;
+                        case 6: confirmExit(); break;
+                    }
                 }).show();
+    }
+
+    private void toggleSound() {
+        soundEnabled = !soundEnabled;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("game_sound", soundEnabled).apply();
+        synchronized (frames) {
+            if (running) {
+                // The core applies its stored volume when its audio output resumes.
+                DraSticJNI.pauseSystem(1);
+                DraSticJNI.setAudioVolume(soundEnabled ? 100 : 0);
+                DraSticJNI.pauseSystem(0);
+            }
+        }
+        Toast.makeText(this, soundEnabled ? "Đã bật tiếng game." : "Đã tắt tiếng game.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void choosePortraitLayout() {
+        new AlertDialog.Builder(this).setTitle("Bố cục màn dọc")
+                .setSingleChoiceItems(new String[]{"Thu gọn màn dưới", "Màn dưới tràn chiều ngang"},
+                        fullPortraitTouchscreen ? 1 : 0, (dialog, choice) -> {
+                    fullPortraitTouchscreen = choice == 1;
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean("full_portrait_touchscreen", fullPortraitTouchscreen).apply();
+                    screens.layoutControls(screens.getWidth(), screens.getHeight());
+                    dialog.dismiss();
+                }).setNegativeButton("Đóng", null).show();
+    }
+
+    private File savestateFile(int slot) {
+        return new File(savestateDir, "legend_" + slot + ".dss");
+    }
+
+    private boolean savestatesBlocked() {
+        return relay != null && relay.hasOpenConnection();
+    }
+
+    private void chooseSavestate(boolean save) {
+        if (savestatesBlocked()) {
+            Toast.makeText(this, "Hãy thoát phiên online để dùng trạng thái lưu.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String title = save ? "Lưu trạng thái" : "Tải trạng thái";
+        String[] slots = new String[SAVESTATE_SLOTS];
+        boolean[] occupied = new boolean[SAVESTATE_SLOTS];
+        for (int slot = 0; slot < slots.length; slot++) {
+            long modified = savestateFile(slot).lastModified();
+            occupied[slot] = modified != 0;
+            String status = occupied[slot] ? DateUtils.formatDateTime(this, modified,
+                    DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_SHOW_TIME) : "Trống";
+            slots[slot] = "Ô " + (slot + 1) + " · " + status;
+        }
+        new AlertDialog.Builder(this).setTitle(title)
+                .setItems(slots, (dialog, slot) -> {
+                    if (!save && !occupied[slot]) {
+                        Toast.makeText(this, "Ô này chưa có trạng thái lưu.", Toast.LENGTH_SHORT).show();
+                    } else if (save && !occupied[slot]) {
+                        runSavestate(true, slot);
+                    } else {
+                        new AlertDialog.Builder(this)
+                                .setTitle((save ? "Ghi đè ô " : "Tải ô ") + (slot + 1) + "?")
+                                .setMessage(save ? "Trạng thái cũ trong ô này sẽ bị thay thế."
+                                        : "Game sẽ quay về thời điểm lưu trong ô này.")
+                                .setNegativeButton("Hủy", null)
+                                .setPositiveButton(save ? "Ghi đè" : "Tải", (confirm, button) -> runSavestate(save, slot))
+                                .show();
+                    }
+                }).setNegativeButton("Đóng", null).show();
+    }
+
+    private void runSavestate(boolean save, int slot) {
+        if (!running || stateInProgress || exitRequested) return;
+        stateInProgress = true;
+        screens.clearControls();
+        new Thread(() -> {
+            File state = savestateFile(slot);
+            CountDownLatch written = new CountDownLatch(1);
+            FileObserver watch = null;
+            if (save) {
+                watch = new FileObserver(savestateDir.getAbsolutePath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
+                    @Override public void onEvent(int event, String path) {
+                        if (state.getName().equals(path)) written.countDown();
+                    }
+                };
+                watch.startWatching();
+            }
+            String message;
+            try {
+                boolean blocked;
+                boolean accepted;
+                synchronized (frames) {
+                    blocked = savestatesBlocked();
+                    accepted = !blocked && running && (save
+                            ? DraSticJNI.saveState(slot, false) : isDraSticState(state) && DraSticJNI.loadState(slot));
+                }
+                // The native return value means queued. Wait for the file to close before reporting a save.
+                boolean success = accepted && (!save || (written.await(5, TimeUnit.SECONDS) && isDraSticState(state)));
+                message = blocked ? "Hãy thoát phiên online để dùng trạng thái lưu."
+                        : success ? (save ? "Đã lưu vào ô " : "Đã tải ô ") + (slot + 1) + "."
+                        : (save ? "Không lưu được trạng thái." : "Không tải được trạng thái.");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                message = "Thao tác trạng thái đã bị gián đoạn.";
+            } finally {
+                if (watch != null) watch.stopWatching();
+            }
+            String result = message;
+            runOnUiThread(() -> {
+                stateInProgress = false;
+                if (!isFinishing() && !isDestroyed()) {
+                    Toast.makeText(this, result, Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "legend-savestate").start();
+    }
+
+    private static boolean isDraSticState(File state) {
+        try (FileInputStream input = new FileInputStream(state)) {
+            for (byte expected : SAVESTATE_MAGIC) {
+                if (input.read() != expected) return false;
+            }
+            return state.length() > 32;
+        } catch (IOException failure) {
+            return false;
+        }
     }
 
     private void chooseDirectionControl() {
@@ -517,6 +666,13 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             if (landscape) {
                 unit = Math.min(w * 0.069f, h * 0.104f);
                 layoutLandscapeScreens(w, h, gap);
+            } else if (fullPortraitTouchscreen) {
+                int reserved = controllerConnected ? 0 : Math.min(w * 46 / 100, h * 36 / 100);
+                int width = Math.min(w, (h - reserved) * 2 / 3);
+                int height = width * 3 / 4;
+                int left = (w - width) / 2;
+                upperScreen.set(left, 0, left + width, height);
+                lowerScreen.set(left, height, left + width, height * 2);
             } else {
                 int upperWidth = Math.min(w, h * 72 / 100);
                 int upperLeft = (w - upperWidth) / 2;
@@ -565,10 +721,12 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             if (landscape) {
                 layoutLandscapeActions(w, h, gap);
             } else {
-                float inside = lowerScreen.left - Math.max(4, w * 0.024f);
-                float side = inside / 2;
-                float shoulderHeight = Math.min(unit * 0.84f, lowerScreen.height() * 0.37f);
-                float shoulderY = lowerScreen.bottom - shoulderHeight - unit * 0.12f;
+                float side = fullPortraitTouchscreen ? w * 0.083f
+                        : (lowerScreen.left - Math.max(4, w * 0.024f)) / 2;
+                float shoulderHeight = fullPortraitTouchscreen ? Math.min(unit * 0.48f, space * 0.066f)
+                        : Math.min(unit * 0.84f, lowerScreen.height() * 0.37f);
+                float shoulderY = fullPortraitTouchscreen ? top + Math.max(gap, space * 0.025f) + shoulderHeight
+                        : top - shoulderHeight - unit * 0.12f;
                 place(9, side, shoulderY, side, shoulderHeight);
                 place(8, w - side, shoulderY, side, shoulderHeight);
                 float row = top + space * 0.091f;

@@ -10,6 +10,8 @@ public final class DraSticJNI {
     public static native void setFirmwareUserdata(String name, int config);
     public static native void setAutosaveInterval(int interval);
     public static native void setAudioVolume(int volume);
+    public static native boolean saveState(int slot, boolean waitForWrite);
+    public static native boolean loadState(int slot);
     public static native void applyConfig(long flags);
     public static native void pauseSystem(int paused);
     public static native void quitSystem();
