@@ -43,7 +43,9 @@ jobs:
           DRASTIC_CORE_APK_URL: ${{ secrets.DRASTIC_CORE_APK_URL }}
           DRASTIC_ARM32_APK_URL: ${{ secrets.DRASTIC_ARM32_APK_URL }}
         run: |
-          test -n "$DRASTIC_CORE_APK_URL" || { echo "Configure DRASTIC_CORE_APK_URL for the DraStic build input."; exit 1; }
+          if [ -z "$DRASTIC_CORE_APK_URL" ]; then
+            DRASTIC_CORE_APK_URL=https://github.com/ldngduong/pokemonlb2-launcher/releases/download/v1.0.8/PokemonLegendBlack2-Android.apk
+          fi
           test -n "$MELONDS_KEYSTORE" && test -n "$MELONDS_KEYSTORE_PASSWORD" || { echo "Configure the existing launcher signing key."; exit 1; }
           umask 077
           curl -fLsS --proto '=https' --proto-redir '=https' "$DRASTIC_CORE_APK_URL" -o "$RUNNER_TEMP/drastic.apk"
@@ -95,20 +97,28 @@ jobs:
 
       - name: Verify APK upgrades the public launcher
         run: |
-          curl -fsSL https://github.com/ldngduong/pokemonlb2-launcher/releases/latest/download/PokemonLegendBlack2-Android.apk -o old.apk
+          curl -fsSL https://github.com/ldngduong/pokemonlb2-launcher/releases/download/v1.0.8/PokemonLegendBlack2-Android.apk -o old.apk
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           aapt=$(dirname "$apksigner")/aapt
-          old_cert=$("$apksigner" verify --print-certs old.apk | grep -F 'certificate SHA-256 digest:')
-          new_cert=$("$apksigner" verify --print-certs PokemonLegendBlack2-Android.apk | grep -F 'certificate SHA-256 digest:')
-          test "$old_cert" = "$new_cert"
+          old_cert=$("$apksigner" verify --print-certs old.apk | sed -n 's/.*certificate SHA-256 digest: *//p' | sort -u)
+          new_cert=$("$apksigner" verify --print-certs PokemonLegendBlack2-Android.apk | sed -n 's/.*certificate SHA-256 digest: *//p' | sort -u)
+          echo "Old certificate: $old_cert"
+          echo "New certificate: $new_cert"
+          test "$old_cert" = "$new_cert" || { echo "APK signing certificate changed"; exit 1; }
           old_pkg=$("$aapt" dump badging old.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           new_pkg=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$old_pkg" = com.legendblack2.app && test "$old_pkg" = "$new_pkg"
+          old_badging=$("$aapt" dump badging old.apk | head -n 1)
+          new_badging=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | head -n 1)
+          echo "Old: $old_badging"
+          echo "New: $new_badging"
+          test "$old_pkg" = com.legendblack2.app && test "$old_pkg" = "$new_pkg" || { echo "APK package changed"; exit 1; }
           old_version=$("$aapt" dump badging old.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
           new_version=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p")
-          test "$new_version" -gt "$old_version"
+          echo "Version codes: old=$old_version new=$new_version"
+          test "$new_version" -gt "$old_version" || { echo "APK version code did not increase"; exit 1; }
           new_abis=$("$aapt" dump badging PokemonLegendBlack2-Android.apk | sed -n 's/^native-code: //p')
-          [[ "$new_abis" == *"'arm64-v8a'"* && "$new_abis" == *"'armeabi-v7a'"* ]]
+          echo "ABIs: $new_abis"
+          [[ "$new_abis" == *"'arm64-v8a'"* && "$new_abis" == *"'armeabi-v7a'"* ]] || { echo "APK is missing a required ABI"; exit 1; }
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

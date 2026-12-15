@@ -42,7 +42,7 @@ internal class BatterySaveWatcher(context: Context, private val account: String,
         if (file.length() == 0L) return
         val before = file.length() to file.lastModified()
         if (before == stableSignature) return
-        val raw = DraSticGameFiles.readSave(FileInputStream(file))
+        val raw = DraSticGameFiles.readWorkingSave(FileInputStream(file))
         val after = file.length() to file.lastModified()
         if (before != after) {
             candidate = ""

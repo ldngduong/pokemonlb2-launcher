@@ -23,6 +23,26 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 final class DraSticSession {
+    // One native engine per process. Never block the activity thread on GL shutdown.
+    private static volatile Thread engine;
+
+    static synchronized void startEngine(Thread worker) throws IOException {
+        if (engine != null && engine.isAlive()) throw new IOException("Phiên chơi trước vẫn đang đóng.");
+        engine = worker;
+        worker.start();
+    }
+
+    static void awaitEngine() throws IOException {
+        Thread worker = engine;
+        if (worker == null || !worker.isAlive()) return;
+        try {
+            worker.join(8000);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Chờ lưu game bị gián đoạn.", interrupted);
+        }
+        if (worker.isAlive()) throw new IOException("Game vẫn đang đóng. Vui lòng thử lại sau.");
+    }
     static final String ROM = "embedded_rom";
     static final String MELON_CORE = "embedded_melonds";
     static final String ROM_REVISION = "embedded_rom_revision";
@@ -115,6 +135,7 @@ final class DraSticSession {
 
     private Intent prepareSave(File source, File activeRom, File romDir, File backupDir, String revision,
                                String speed, boolean autoFastForward, boolean melon, boolean online) throws IOException {
+        awaitEngine();
         File canonical = new File(romDir, source.getName().substring(0, source.getName().length() - 4) + ".sav");
         byte[] old = canonical.exists() ? DraSticGameFiles.readSave(new FileInputStream(canonical)) : null;
         File working = workingSave(context, melon);
@@ -175,6 +196,7 @@ final class DraSticSession {
     }
 
     void syncSave(File romDir, File backupDir) throws IOException {
+        awaitEngine();
         String name = preferences.getString("pending_save", null);
         if (name == null) return;
         String started = preferences.getString("pending_digest", "");
@@ -185,7 +207,7 @@ final class DraSticSession {
         if (working.length() != 0) {
             byte[] fresh;
             try {
-                fresh = DraSticGameFiles.readSave(new FileInputStream(working));
+                fresh = DraSticGameFiles.readWorkingSave(new FileInputStream(working));
             } catch (IOException malformed) {
                 if (!backupDir.isDirectory() && !backupDir.mkdirs()) throw malformed;
                 File recovery = File.createTempFile(core + "-recovery-", ".bak", backupDir);
