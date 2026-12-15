@@ -100,8 +100,8 @@ jobs:
           curl -fsSL https://github.com/ldngduong/pokemonlb2-launcher/releases/download/v1.0.8/PokemonLegendBlack2-Android.apk -o old.apk
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           aapt=$(dirname "$apksigner")/aapt
-          old_cert=$("$apksigner" verify --print-certs old.apk | grep -F 'certificate SHA-256 digest:')
-          new_cert=$("$apksigner" verify --print-certs PokemonLegendBlack2-Android.apk | grep -F 'certificate SHA-256 digest:')
+          old_cert=$("$apksigner" verify --print-certs old.apk | sed -n 's/.*certificate SHA-256 digest: *//p' | sort -u)
+          new_cert=$("$apksigner" verify --print-certs PokemonLegendBlack2-Android.apk | sed -n 's/.*certificate SHA-256 digest: *//p' | sort -u)
           echo "Old certificate: $old_cert"
           echo "New certificate: $new_cert"
           test "$old_cert" = "$new_cert" || { echo "APK signing certificate changed"; exit 1; }
