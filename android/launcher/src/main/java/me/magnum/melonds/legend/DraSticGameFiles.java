@@ -101,6 +101,24 @@ final class DraSticGameFiles {
         }
     }
 
+    // Import can recover a single valid copy. Publishing a new session is stricter:
+    // never replace a known good save while the other copy is mid-write.
+    static byte[] readWorkingSave(InputStream source) throws IOException {
+        byte[] data = readSave(source);
+        for (int base = 0; base <= 0x26000; base += 0x26000) {
+            if (validBlock(data, base)) continue;
+            byte empty = data[base];
+            int i = base;
+            if (empty == 0 || empty == (byte) 0xff) {
+                while (i < base + 0x26000 && data[i] == empty) i++;
+            }
+            if (i != base + 0x26000) {
+                throw new IOException("Bản lưu đang ghi hoặc chưa hoàn chỉnh.");
+            }
+        }
+        return data;
+    }
+
     static void writeSave(File destination, byte[] data) throws IOException {
         File pending = File.createTempFile("legend-save-", ".tmp", destination.getParentFile());
         try {
@@ -155,9 +173,53 @@ final class DraSticGameFiles {
         }
     }
 
-    private static boolean validBlock(byte[] data, int base) {
-        return hasChecksum(data, base + 0x25f00, 0x94, base + 0x25fa2)
-                && hasChecksum(data, base + 0x18400, 0x9ec, base + 0x18dee);
+    // BW2 stores a CRC next to each block and a copy in the save directory.
+    private static final int[] BLOCK_LENGTHS = {
+            0x3e0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0,
+            0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0,
+            0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0xff0, 0x9ec, 0x534,
+            0xb0, 0xa8, 0x1338, 0x7c4, 0xd54, 0x94, 0x658, 0xa94, 0x1ac,
+            0x3ec, 0x5c, 0x1e0, 0xa8, 0x460, 0x1400, 0x2a4, 0xe0, 0x34c,
+            0x4e0, 0xf8, 0x2fc, 0x94, 0x35c, 0x1d4, 0x1e0, 0xf0, 0x1b4,
+            0x4dc, 0x34, 0x3c, 0x1ac, 0xb90, 0xac, 0x850, 0x284, 0x10,
+            0xa8, 0x16c, 0x80, 0xfc, 0x16a8, 0x498, 0x60, 0xfc, 0x3e4,
+            0xf0
+    };
+
+    static boolean validBlock(byte[] data, int base) {
+        int table = base + 0x25f00;
+        if (base < 0 || base > data.length - 0x26000 ||
+                !hasChecksum(data, table, 0x94, table + 0xa2)) return false;
+        int pos = base;
+        for (int i = 0; i < BLOCK_LENGTHS.length; i++) {
+            int size = BLOCK_LENGTHS[i];
+            int check = pos + size + 2;
+            int mirror = table + i * 2;
+            if (data[check] != data[mirror] || data[check + 1] != data[mirror + 1] ||
+                    !hasChecksum(data, pos, size, check)) return false;
+            pos = (pos + size + 4 + 255) & ~255;
+        }
+        return pos == table;
+    }
+
+    static byte[] batteryDigest(File save) throws IOException {
+        if (!save.exists() || save.length() == 0) return digest(new byte[0]);
+        return digest(readWorkingSave(new FileInputStream(save)));
+    }
+
+    static byte[] statePair(File state, byte[] battery) throws IOException {
+        MessageDigest pair = sha256();
+        pair.update(digest(state));
+        return pair.digest(battery);
+    }
+
+    static boolean matchesPair(File file, byte[] expected) throws IOException {
+        if (file.length() != expected.length) return false;
+        byte[] actual = new byte[expected.length];
+        try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+            in.readFully(actual);
+            return in.read() == -1 && MessageDigest.isEqual(expected, actual);
+        }
     }
 
     private static boolean hasChecksum(byte[] data, int offset, int length, int check) {

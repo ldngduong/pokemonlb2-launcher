@@ -43,7 +43,9 @@ jobs:
           DRASTIC_CORE_APK_URL: ${{ secrets.DRASTIC_CORE_APK_URL }}
           DRASTIC_ARM32_APK_URL: ${{ secrets.DRASTIC_ARM32_APK_URL }}
         run: |
-          test -n "$DRASTIC_CORE_APK_URL" || { echo "Configure DRASTIC_CORE_APK_URL for the DraStic build input."; exit 1; }
+          if [ -z "$DRASTIC_CORE_APK_URL" ]; then
+            DRASTIC_CORE_APK_URL=https://github.com/ldngduong/pokemonlb2-launcher/releases/download/v1.0.8/PokemonLegendBlack2-Android.apk
+          fi
           test -n "$MELONDS_KEYSTORE" && test -n "$MELONDS_KEYSTORE_PASSWORD" || { echo "Configure the existing launcher signing key."; exit 1; }
           umask 077
           curl -fLsS --proto '=https' --proto-redir '=https' "$DRASTIC_CORE_APK_URL" -o "$RUNNER_TEMP/drastic.apk"

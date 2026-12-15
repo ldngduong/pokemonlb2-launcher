@@ -57,6 +57,21 @@ val prepareDraStic = tasks.register("prepareDraStic") {
             file.parentFile.mkdirs()
             file.writeBytes(data)
         }
+        // An already prepared dual-core release contains the patched native runtime.
+        // Reuse only the pinned build, without applying the ARM64 timing patch twice.
+        val priorHash = MessageDigest.getInstance("SHA-256").digest(vendor.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        if (priorHash == "8ab3ec7ec9299c64a8f8bc57364c622b4483edc7e327cfb30be62cb4130a33ac") {
+            ZipFile(vendor).use { prior ->
+                fun copyEntry(src: String, dst: String) {
+                    prior.getInputStream(requireNotNull(prior.getEntry(src))).use { write(dst, it.readBytes()) }
+                }
+                for (name in firmwareFiles) copyEntry("assets/drastic-system/$name", "assets/drastic-system/$name")
+                for (path in listOf("arm64-v8a/libdrastic_arm64.so", "armeabi-v7a/libdrastic.so"))
+                    copyEntry("lib/$path", "jniLibs/$path")
+            }
+            return@doLast
+        }
         fun installLibrary(apk: ZipFile, path: String, expected: String) {
             val library = apk.getEntry("lib/$path")
                 ?: error("Missing lib/$path. Supply the matching input with -PlegendDrasticApk and -PlegendDrasticArm32Apk.")
@@ -102,8 +117,8 @@ android {
         applicationId = "com.legendblack2.app"
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
-        versionCode = 49
-        versionName = "1.0.8"
+        versionCode = 50
+        versionName = "1.0.9"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
     }
     signingConfigs {

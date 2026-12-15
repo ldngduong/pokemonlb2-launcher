@@ -219,17 +219,17 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             setContentView(game);
             ViewCompat.requestApplyInsets(game);
             screens.post(this::updatePresentationRate);
-            new Thread(() -> {
+            DraSticSession.startEngine(new Thread(() -> {
                 if (battery != null) battery.start();
                 boolean result;
                 try {
                     result = DraSticJNI.startGame(rom.getAbsolutePath(), -1, startupConfig, 0, false, -1);
                 } finally {
+                    synchronized (frames) {
+                        running = false;
+                        DraSticJNI.releaseSystem();
+                    }
                     if (battery != null) battery.stop();
-                }
-                synchronized (frames) {
-                    running = false;
-                    DraSticJNI.releaseSystem();
                 }
                 if (relay != null) relay.interrupt();
                 runOnUiThread(() -> {
@@ -237,7 +237,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     if (exitRequested || result) finish();
                     else showError("Không mở được ROM bằng DraStic.");
                 });
-            }, "legend-embedded-emulation").start();
+            }, "legend-embedded-emulation"));
         } catch (IOException | LinkageError failure) {
             Log.e("EmbeddedDraStic", "Startup failed", failure);
             showError(failure.getLocalizedMessage());
@@ -274,7 +274,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             pad = 0;
             hat = 0;
             if (screens != null) screens.clearControls();
-            DraSticJNI.pauseSystem(1);
+            synchronized (frames) {
+                if (running && !exitRequested) DraSticJNI.pauseSystem(1);
+            }
         }
         if (surface != null) surface.onPause();
         super.onPause();
@@ -287,7 +289,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             inputManager.registerInputDeviceListener(this, null);
             refreshController();
         }
-        if (running) DraSticJNI.pauseSystem(0);
+        synchronized (frames) {
+            if (running && !exitRequested) DraSticJNI.pauseSystem(0);
+        }
     }
 
     @Override public void onInputDeviceAdded(int deviceId) { refreshController(); }
@@ -326,7 +330,12 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     @Override protected void onDestroy() {
-        if (running) DraSticJNI.quitSystem();
+        synchronized (frames) {
+            if (running && !exitRequested) {
+                exitRequested = true;
+                DraSticJNI.quitSystem();
+            }
+        }
         if (relay != null) relay.interrupt();
         super.onDestroy();
     }
@@ -477,18 +486,39 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             }
             String message;
             try {
+                // loadState restores flash RAM without marking untouched sectors dirty.
+                // Never replay a snapshot over a different battery generation.
+                File working = DraSticSession.workingSave(this, false);
+                File binding = new File(savestateDir, state.getName() + ".pair");
+                byte[] battery = DraSticGameFiles.batteryDigest(working);
+                if (!save && (!isDraSticState(state) || !DraSticGameFiles.matchesPair(binding,
+                        DraSticGameFiles.statePair(state, battery)))) {
+                    throw new IOException("Trạng thái không khớp bản lưu trong game. Hãy vào game bằng Tiếp tục.");
+                }
                 boolean blocked;
                 boolean accepted;
                 synchronized (frames) {
                     blocked = savestatesBlocked();
-                    accepted = !blocked && running && (save
+                    accepted = !blocked && running && !exitRequested && (save
                             ? DraSticJNI.saveState(slot, false) : isDraSticState(state) && DraSticJNI.loadState(slot));
                 }
                 // The native return value means queued. Wait for the file to close before reporting a save.
                 boolean success = accepted && (!save || (written.await(5, TimeUnit.SECONDS) && isDraSticState(state)));
+                if (success && save) {
+                    // Allow the normal delayed battery write to settle. A changing file
+                    // cannot certify the flash image in this snapshot.
+                    Thread.sleep(1400);
+                    if (!running || exitRequested ||
+                            !java.util.Arrays.equals(battery, DraSticGameFiles.batteryDigest(working))) {
+                        throw new IOException("Game đang ghi save. Hãy lưu lại trạng thái sau vài giây.");
+                    }
+                    DraSticGameFiles.writeSave(binding, DraSticGameFiles.statePair(state, battery));
+                }
                 message = blocked ? "Hãy thoát phiên online để dùng trạng thái lưu."
                         : success ? (save ? "Đã lưu vào ô " : "Đã tải ô ") + (slot + 1) + "."
                         : (save ? "Không lưu được trạng thái." : "Không tải được trạng thái.");
+            } catch (IOException invalid) {
+                message = invalid.getMessage();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 message = "Thao tác trạng thái đã bị gián đoạn.";
