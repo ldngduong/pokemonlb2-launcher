@@ -1,6 +1,5 @@
 package me.magnum.melonds.legend
 
-import android.os.Build
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -13,7 +12,8 @@ data class RemoteReleaseInfo(
     val romAssetName: String,
     val downloadUrl: String,
     val fileSize: Long,
-    val changelogVi: String
+    val changelogVi: String,
+    val assets: Map<String, JSONObject> = emptyMap()
 )
 
 /**
@@ -51,6 +51,7 @@ object ReleaseClient {
             }
 
             val assets = json.optJSONArray("assets")
+            val files = mutableMapOf<String, JSONObject>()
             var ndsUrl = ""
             var ndsName = "Pokemon Legend Black 2 ($remoteVersion).nds"
             var ndsSize = 362560104L
@@ -59,11 +60,11 @@ object ReleaseClient {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
-                    if (name.lowercase().endsWith(".nds")) {
+                    files[name] = asset
+                    if (ndsUrl.isEmpty() && name.lowercase().endsWith(".nds")) {
                         ndsName = name
                         ndsUrl = asset.optString("browser_download_url", "")
                         ndsSize = asset.optLong("size", 362560104L)
-                        break
                     }
                 }
             }
@@ -82,7 +83,8 @@ object ReleaseClient {
                 romAssetName = ndsName,
                 downloadUrl = ndsUrl,
                 fileSize = ndsSize,
-                changelogVi = changelogVi
+                changelogVi = changelogVi,
+                assets = files
             )
         } finally {
             conn.disconnect()
@@ -113,7 +115,7 @@ object ReleaseClient {
                 throw IllegalStateException("Máy chủ trả về lỗi HTTP $code")
             }
 
-            val contentLen = conn.contentLengthLongCompat()
+            val contentLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
             val total = if (contentLen > 0L) contentLen else if (expectedSize > 0L) expectedSize else 362560104L
             val buffer = ByteArray(128 * 1024)
             var downloaded = 0L
@@ -125,6 +127,7 @@ object ReleaseClient {
                     while (!cancelled.get()) {
                         val read = input.read(buffer)
                         if (read == -1) break
+                        require(expectedSize <= 0 || downloaded + read <= expectedSize)
                         output.write(buffer, 0, read)
                         downloaded += read
 
@@ -138,6 +141,10 @@ object ReleaseClient {
                                 .coerceIn(0, 100)
                             onProgress(downloaded, total, pct, speedMbps)
                         }
+                    }
+                    if (!cancelled.get()) {
+                        require(expectedSize <= 0 || downloaded == expectedSize) { "Tải thiếu dữ liệu." }
+                        output.fd.sync()
                     }
                 }
             }
@@ -179,15 +186,4 @@ object ReleaseClient {
         throw IllegalStateException("Quá nhiều lần chuyển hướng từ máy chủ.")
     }
 
-    private fun HttpURLConnection.contentLengthLongCompat(): Long {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                contentLengthLong
-            } else {
-                contentLength.toLong()
-            }
-        } catch (_: Exception) {
-            -1L
-        }
-    }
 }

@@ -20,7 +20,7 @@
             android:title="@string/enable_jit"
             android:summary="@string/enable_jit_summary"
             app:iconSpaceReserved="false"
-            android:defaultValue="true" />
+            android:defaultValue="false" />
 
     <SwitchPreference
             android:key="sync_rtc_on_resume"

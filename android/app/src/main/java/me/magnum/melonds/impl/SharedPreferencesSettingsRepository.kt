@@ -283,8 +283,9 @@ class SharedPreferencesSettingsRepository(
     }
 
     override fun isJitEnabled(): Boolean {
-        val defaultJitEnabled = Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
-        return preferences.getBoolean("enable_jit", defaultJitEnabled)
+        // Match the Windows launcher baseline. The explicit emulator setting
+        // still takes precedence for users who opt in.
+        return preferences.getBoolean("enable_jit", false)
     }
 
     override fun getVideoRenderer(): Flow<VideoRenderer> {

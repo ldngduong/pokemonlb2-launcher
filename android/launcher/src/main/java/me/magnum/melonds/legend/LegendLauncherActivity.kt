@@ -84,7 +84,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val dlCancelled = AtomicBoolean(false)
     private var isOverlayOpen = false
-    private var isDownloadActive = false
+    @Volatile private var isDownloadActive = false
     private var lastDlTitle = "ĐANG TẢI ROM..."
     private var lastDlProgress = 0
     private var lastDlStats = "Đang kết nối đến máy chủ cập nhật..."
@@ -132,6 +132,9 @@ class LegendLauncherActivity : AppCompatActivity() {
     private val launcherUpdates = LauncherUpdates(this)
     private val drastic by lazy { DraSticSession(this) }
     private val cloud by lazy { CloudSave(this) }
+    private val cloudStatusListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key?.startsWith("status.") == true) refreshSaveStatus()
+    }
     private val drasticBusy = AtomicBoolean(false)
     private val launchDrastic = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (drastic.hasPendingSave()) {
@@ -173,6 +176,17 @@ class LegendLauncherActivity : AppCompatActivity() {
         }, 650L)
     }
 
+    override fun onStart() {
+        super.onStart()
+        cloud.addStatusListener(cloudStatusListener)
+        refreshSaveStatus()
+    }
+
+    override fun onStop() {
+        cloud.removeStatusListener(cloudStatusListener)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         if (!isOverlayOpen) {
@@ -206,8 +220,7 @@ class LegendLauncherActivity : AppCompatActivity() {
             tvDlStats.text = lastDlStats
             btnDlCancel.setOnClickListener {
                 dlCancelled.set(true)
-                isDownloadActive = false
-                closeOverlay()
+                tvDlStats.text = "Đang hủy…"
             }
             openModalCard(cardDownload)
         } else {
@@ -363,14 +376,17 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private fun extractVersionFromRomDir(): Pair<String, String>? {
         if (!romDir.exists()) return null
+        val pattern = Regex("""Beta[. ](\d+\.\d+\.\d+)""", RegexOption.IGNORE_CASE)
         val ndsFiles = romDir.listFiles()?.filter {
             it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".nds") &&
                 !it.name.endsWith(".part") && !it.name.endsWith(".tmp")
-        }?.sortedByDescending { it.name } ?: return null
+        }?.sortedByDescending { file ->
+            pattern.find(file.name)?.groupValues?.get(1)?.split(".")?.joinToString(".") { it.padStart(10, '0') }.orEmpty()
+        } ?: return null
 
         if (ndsFiles.isEmpty()) return null
         val picked = ndsFiles.first().name
-        val match = Regex("""Beta\s*([0-9.]+)""", RegexOption.IGNORE_CASE).find(picked)
+        val match = pattern.find(picked)
         val ver = if (match != null) "Beta ${match.groupValues[1]}" else ""
         return picked to ver
     }
@@ -394,27 +410,28 @@ class LegendLauncherActivity : AppCompatActivity() {
             } else {
                 detected.first
             }
-            currentVersion = loadedVer.ifEmpty { detected.second }
+            val named = Regex("""Beta[. ](\d+\.\d+\.\d+)""", RegexOption.IGNORE_CASE).find(currentRomFileName)
+            currentVersion = named?.let { "Beta " + it.groupValues[1] }
+                ?: if (currentRomFileName == loadedRom) loadedVer else detected.second
         } else {
             currentRomFileName = ""
             currentVersion = ""
         }
     }
 
-    private fun saveLocalVersion() {
-        try {
-            initEnvironment()
-            val json = JSONObject().apply {
-                put("version", currentVersion)
-                put("rom_file", currentRomFileName)
-                put(
-                    "last_updated",
-                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-                )
-            }
-            versionFile.writeText(json.toString(2), Charsets.UTF_8)
-        } catch (_: Exception) {
+    private fun saveLocalVersion(version: String = currentVersion, name: String = currentRomFileName) {
+        initEnvironment()
+        val json = JSONObject().apply {
+            put("version", version)
+            put("rom_file", name)
+            put("last_updated", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date()))
         }
+        val tmp = File(versionFile.path + ".tmp")
+        tmp.outputStream().use {
+            it.write(json.toString(2).toByteArray())
+            it.fd.sync()
+        }
+        android.system.Os.rename(tmp.path, versionFile.path)
     }
 
     private fun getCurrentRomInfo(): Pair<File?, String> {
@@ -504,7 +521,20 @@ class LegendLauncherActivity : AppCompatActivity() {
         val (romFile, ver) = getCurrentRomInfo()
         detectAndSyncSave(romFile)
         tvRomVersion.text = "Phiên bản ROM: ${ver.ifEmpty { "Chưa có ROM" }}"
-        tvSaveStatus.text = if (currentSaveInfo != null) "Save: Sẵn sàng" else "Save: Chưa có"
+        refreshSaveStatus()
+    }
+
+    private fun refreshSaveStatus() {
+        val conflict = runCatching { cloud.hasConflict() }.getOrDefault(false)
+        tvSaveStatus.text = when {
+            conflict -> "Save: Cloud có tiến trình khác · Chạm để xử lý"
+            currentSaveInfo != null -> "Save: Sẵn sàng"
+            else -> "Save: Chưa có"
+        }
+        tvSaveStatus.setOnClickListener(
+            if (conflict) View.OnClickListener { afterDrasticSave { showCloudSave() } } else null
+        )
+        tvSaveStatus.isClickable = conflict
     }
 
     private fun closeOverlay() {
@@ -906,6 +936,7 @@ class LegendLauncherActivity : AppCompatActivity() {
             afterDrasticSave { startUnifiedDownload(remote) }
             return
         }
+        if (isDownloadActive) return
         dlCancelled.set(false)
         isDownloadActive = true
         lastDlTitle = "ĐANG TẢI ROM ${remote.version}..."
@@ -917,8 +948,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         tvDlStats.text = lastDlStats
         btnDlCancel.setOnClickListener {
             dlCancelled.set(true)
-            isDownloadActive = false
-            closeOverlay()
+            tvDlStats.text = "Đang hủy…"
         }
         openModalCard(cardDownload)
 
@@ -931,75 +961,55 @@ class LegendLauncherActivity : AppCompatActivity() {
                 initEnvironment()
                 if (tempPartFile.exists()) tempPartFile.delete()
 
-                ReleaseClient.downloadFile(
-                    urlStr = remote.downloadUrl,
-                    destPartFile = tempPartFile,
-                    expectedSize = remote.fileSize,
-                    cancelled = dlCancelled
-                ) { downloaded, total, pct, speedMbps ->
-                    lastDlProgress = pct
-                    lastDlStats = String.format(
-                        Locale.US,
-                        "Đã tải: %.1f MB / %.1f MB (%d%%)   •   %.2f MB/s",
-                        downloaded / (1024.0 * 1024.0),
-                        total / (1024.0 * 1024.0),
-                        pct,
-                        speedMbps
-                    )
-                    mainHandler.post {
-                        if (isOverlayOpen && cardDownload.visibility == View.VISIBLE) {
-                            pbDownload.progress = lastDlProgress
-                            tvDlStats.text = lastDlStats
+                val (source, version) = getCurrentRomInfo()
+                RomDelta.prepare(remote, source, version, tempPartFile, dlCancelled, { message ->
+                    lastDlStats = message
+                    mainHandler.post { tvDlStats.text = message }
+                }) { url, part, bytes ->
+                    ReleaseClient.downloadFile(url, part, bytes, dlCancelled) { downloaded, total, pct, speedMbps ->
+                        lastDlProgress = pct
+                        lastDlStats = String.format(
+                            Locale.US,
+                            "Đã tải: %.1f MB / %.1f MB (%d%%)   •   %.2f MB/s",
+                            downloaded / (1024.0 * 1024.0),
+                            total / (1024.0 * 1024.0),
+                            pct,
+                            speedMbps
+                        )
+                        mainHandler.post {
+                            if (isOverlayOpen && cardDownload.visibility == View.VISIBLE) {
+                                pbDownload.progress = lastDlProgress
+                                tvDlStats.text = lastDlStats
+                            }
                         }
                     }
                 }
 
-                if (dlCancelled.get()) {
-                    if (tempPartFile.exists()) tempPartFile.delete()
-                    isDownloadActive = false
-                    return@thread
-                }
-
-                // STEP A: Backup & Migrate existing save seamlessly
-                val existingSave = findNewestSave()
-                if (existingSave != null && existingSave.exists()) {
-                    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-                    val bakFile = File(backupDir, "save_pre_${remote.version}_$ts.bak")
+                check(!dlCancelled.get())
+                val existing = findNewestSave()
+                val newSave = File(romDir, targetRomName.removeSuffix(".nds") + ".sav")
+                if (existing != null && existing != newSave) {
+                    for (save in listOf(existing, newSave).filter { it.isFile }) {
+                        val backup = File.createTempFile("save_pre_" + save.nameWithoutExtension + "_", ".bak", backupDir)
+                        save.copyTo(backup, overwrite = true)
+                        require(backup.length() == save.length())
+                    }
+                    val tempSave = File(romDir, newSave.name + ".part")
                     try {
-                        existingSave.copyTo(bakFile, overwrite = true)
-                    } catch (_: Exception) {
-                    }
-
-                    val newSavFile = File(romDir, "Pokemon Legend Black 2 (${remote.version}).sav")
-                    if (existingSave.absolutePath != newSavFile.absolutePath) {
-                        try {
-                            existingSave.copyTo(newSavFile, overwrite = true)
-                        } catch (_: Exception) {
-                        }
+                        existing.copyTo(tempSave, overwrite = true)
+                        require(RomDelta.digest(tempSave, dlCancelled) == RomDelta.digest(existing, dlCancelled))
+                        android.system.Os.rename(tempSave.path, newSave.path)
+                    } finally {
+                        tempSave.delete()
                     }
                 }
 
-                // STEP B: Finalize ROM & Remove obsolete .nds files
-                romDir.listFiles()?.forEach { f ->
-                    if (f.isFile && f.name.lowercase(Locale.ROOT).endsWith(".nds") &&
-                        f.name != targetRomName && !f.name.endsWith(".part")
-                    ) {
-                        try {
-                            f.delete()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                if (targetRomFile.exists()) targetRomFile.delete()
-                if (!tempPartFile.renameTo(targetRomFile)) {
-                    tempPartFile.copyTo(targetRomFile, overwrite = true)
-                    tempPartFile.delete()
-                }
-
-                // STEP C: Save version.json
+                android.system.Os.rename(tempPartFile.path, targetRomFile.path)
+                saveLocalVersion(remote.version, targetRomName)
                 currentVersion = remote.version
                 currentRomFileName = targetRomName
-                saveLocalVersion()
+                if (source != null && source != targetRomFile && source.parentFile == romDir &&
+                    source.name == "Pokemon Legend Black 2 ($version).nds") source.delete()
                 isDownloadActive = false
 
                 mainHandler.post {
@@ -1008,7 +1018,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                     showDarkDialog(
                         title = "THÀNH CÔNG",
                         body = "Đã cập nhật lên ${remote.version} thành công!\n" +
-                            "Save của bạn đã được chuyển sang bản mới và bảo toàn 100%.\n\n" +
+                            "Đã kiểm tra ROM mới.\n\n" +
                             "Bạn có thể bấm [VÀO GAME] ngay.",
                         primaryText = "VÀO GAME NGAY",
                         secondaryText = "ĐÓNG",
@@ -1022,6 +1032,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                 mainHandler.post {
                     closeOverlay()
                     refreshAllStatus()
+                    if (dlCancelled.get()) return@post
                     showDarkDialog(
                         title = "LỖI TẢI ROM",
                         body = "Không thể tải file ROM từ máy chủ:\n${e.localizedMessage}",
@@ -1166,7 +1177,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                     input.copyTo(output)
                 }
             }
-            val match = Regex("""Beta\s*([0-9.]+)""", RegexOption.IGNORE_CASE).find(fileName)
+            val match = Regex("""Beta[. ](\d+\.\d+\.\d+)""", RegexOption.IGNORE_CASE).find(fileName)
             currentVersion = if (match != null) "Beta ${match.groupValues[1]}" else currentVersion
             currentRomFileName = fileName
             saveLocalVersion()

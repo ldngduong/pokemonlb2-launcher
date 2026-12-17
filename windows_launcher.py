@@ -3,6 +3,7 @@ import urllib.request, urllib.error, urllib.parse
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
+import rom_delta
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 from launcher_updates import APP_VERSION, connection_error, download_update, latest_update, mark_started, open_https, start_replacement
 from windows_cloud_save import WindowsCloudSave, game_save, snapshot, run_cloud_watch, write_save
@@ -135,15 +136,20 @@ class BPS:
         assert (zlib.crc32(target) & 0xFFFFFFFF) == t_crc, "Target CRC mismatch"
         return bytes(target)
 
+def rom_sort_key(name):
+    match = re.search(r"Beta[. ](\d+\.\d+\.\d+)", name, re.I)
+    return tuple(map(int, match[1].split("."))) if match else ()
+
+
 def extract_version_from_rom_dir():
     if not os.path.exists(ROM_DIR):
         return None, None
     nds_files = [f for f in os.listdir(ROM_DIR) if f.lower().endswith(".nds") and not f.endswith(".part")]
     if not nds_files:
         return None, None
-    nds_files.sort(reverse=True)
+    nds_files.sort(key=rom_sort_key, reverse=True)
     picked = nds_files[0]
-    m = re.search(r"Beta\s*([0-9.]+)", picked, re.I)
+    m = re.search(r"Beta[. ](\d+\.\d+\.\d+)", picked, re.I)
     v = f"Beta {m.group(1)}" if m else ""
     return picked, v
 
@@ -172,9 +178,8 @@ def get_current_version():
     # Dynamic check: if ROM does not exist in rom/, version is empty
     rom_file, detected_v = extract_version_from_rom_dir()
     if rom_file and detected_v:
-        if not data.get("version"):
+        if not data.get("rom_file") or not os.path.isfile(os.path.join(ROM_DIR, data["rom_file"])):
             data["version"] = detected_v
-        if not data.get("rom_file"):
             data["rom_file"] = rom_file
     elif not rom_file:
         data["version"] = ""
@@ -183,11 +188,13 @@ def get_current_version():
     return data
 
 def set_current_version(v_data):
-    try:
-        with open(VERSION_FILE, "w", encoding="utf-8") as f:
-            json.dump(v_data, f, indent=2, ensure_ascii=False)
-    except Exception as e:
-        print("Save version error:", e)
+    tmp = str(VERSION_FILE) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(v_data, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, VERSION_FILE)
+
 
 class LauncherGUI:
     def __init__(self, root):
@@ -564,10 +571,10 @@ class LauncherGUI:
         if not nds_files:
             return None, None
         
-        nds_files.sort(reverse=True)
+        nds_files.sort(key=rom_sort_key, reverse=True)
         picked = nds_files[0]
         picked_path = os.path.join(ROM_DIR, picked)
-        m = re.search(r"Beta\s*([0-9.]+)", picked, re.I)
+        m = re.search(r"Beta[. ](\d+\.\d+\.\d+)", picked, re.I)
         v = f"Beta {m.group(1)}" if m else self.ver_data.get("version", "Beta 1.0.6")
         return picked_path, v
 
@@ -1369,15 +1376,15 @@ class LauncherGUI:
                 raise Exception("Không tìm thấy file ROM (.nds) trong bản phát hành trên máy chủ.")
 
             self.start_unified_download(
-                download_url=nds_asset["browser_download_url"],
-                remote_version=remote_v,
-                file_size=nds_asset.get("size", 362560104)
+                nds_asset, remote_v, remote_data["assets"]
             )
         except Exception as e:
             messagebox.showerror("Lỗi kết nối", f"Không thể lấy thông tin tải từ máy chủ:\n{connection_error(e)}")
             self.refresh_all_status()
 
-    def start_unified_download(self, download_url, remote_version, file_size):
+    def start_unified_download(self, nds_asset, remote_version, assets):
+        if getattr(self, "_rom_busy", False):
+            return
         if self.is_game_running():
             messagebox.showwarning(
                 "Trò chơi đang chạy",
@@ -1428,7 +1435,7 @@ class LauncherGUI:
 
         def do_cancel():
             self.dl_cancelled = True
-            self.close_overlay()
+            self.canvas.itemconfig(self.item_dl_stats, text="Đang hủy…")
 
         self.canvas.tag_bind(it_cancel, "<Button-1>", lambda e: do_cancel())
         self._dl_refs = [img_cancel_n, img_cancel_h, self.dl_card_photo]
@@ -1442,90 +1449,87 @@ class LauncherGUI:
                 os.makedirs(ROM_DIR, exist_ok=True)
                 os.makedirs(BACKUP_DIR, exist_ok=True)
 
-                req = urllib.request.Request(download_url, headers={"User-Agent": APP_USER_AGENT})
-                start_time = time.time()
+                def status(text):
+                    self.root.after(0, lambda: self.canvas.itemconfig(self.item_dl_stats, text=text) if not self.dl_cancelled else None)
 
-                with open_https(req, timeout=25) as resp:
-                    total_size = int(resp.headers.get("Content-Length", file_size or 362560104))
-                    downloaded = 0
-                    chunk_size = 256 * 1024
+                def fetch(asset, path):
+                    if self.dl_cancelled:
+                        raise InterruptedError()
+                    req = urllib.request.Request(asset['browser_download_url'], headers={"User-Agent": APP_USER_AGENT})
+                    start_time = time.time()
 
-                    with open(temp_path, "wb") as f_out:
-                        while not self.dl_cancelled:
-                            chunk = resp.read(chunk_size)
-                            if not chunk:
-                                break
-                            f_out.write(chunk)
-                            downloaded += len(chunk)
+                    with open_https(req, timeout=25) as resp:
+                        total_size = asset["size"]
+                        rom_delta.check(resp.status == 200)
+                        downloaded = 0
+                        chunk_size = 256 * 1024
 
-                            elapsed = time.time() - start_time
-                            speed = (downloaded / (1024 * 1024)) / elapsed if elapsed > 0 else 0
-                            pct = (downloaded / total_size) * 100 if total_size > 0 else 0
-                            fill_w = int(pb_w * (pct / 100.0))
+                        with open(path, "wb") as f_out:
+                            while not self.dl_cancelled:
+                                chunk = resp.read(chunk_size)
+                                if not chunk:
+                                    break
+                                rom_delta.check(downloaded + len(chunk) <= total_size)
+                                f_out.write(chunk)
+                                downloaded += len(chunk)
 
-                            def update_progress(w=fill_w, d=downloaded, t=total_size, s=speed, p=pct):
-                                if self.is_overlay_open:
-                                    self.canvas.coords(self.item_pb_fill, pb_x1, pb_y1, pb_x1 + w, pb_y1 + pb_h)
-                                    self.canvas.itemconfig(
-                                        self.item_dl_stats,
-                                        text=f"Đã tải: {d / (1024*1024):.1f} MB / {t / (1024*1024):.1f} MB ({p:.1f}%)   •   {s:.2f} MB/s"
-                                    )
-                            self.root.after(0, update_progress)
+                                elapsed = time.time() - start_time
+                                speed = (downloaded / (1024 * 1024)) / elapsed if elapsed > 0 else 0
+                                pct = (downloaded / total_size) * 100 if total_size > 0 else 0
+                                fill_w = int(pb_w * (pct / 100.0))
 
+                                def update_progress(w=fill_w, d=downloaded, t=total_size, s=speed, p=pct):
+                                    if self.is_overlay_open and not self.dl_cancelled:
+                                        self.canvas.coords(self.item_pb_fill, pb_x1, pb_y1, pb_x1 + w, pb_y1 + pb_h)
+                                        self.canvas.itemconfig(
+                                            self.item_dl_stats,
+                                            text=f"Đã tải: {d / (1024*1024):.1f} MB / {t / (1024*1024):.1f} MB ({p:.1f}%)   •   {s:.2f} MB/s"
+                                        )
+                                self.root.after(0, update_progress)
+
+                            rom_delta.check(not self.dl_cancelled and downloaded == total_size)
+                            f_out.flush()
+                            os.fsync(f_out.fileno())
+
+                current, version = self.get_current_rom_info()
+                source = Path(current) if current else None
+                rom_delta.prepare(assets, nds_asset, source, version, remote_version,
+                                  Path(temp_path), fetch, lambda: self.dl_cancelled, status)
                 if self.dl_cancelled:
-                    if os.path.exists(temp_path):
-                        try: os.remove(temp_path)
-                        except Exception: pass
+                    Path(temp_path).unlink(missing_ok=True)
                     return
+                self.canvas.tag_unbind(it_cancel, "<Button-1>")
+                if self.dl_cancelled:
+                    Path(temp_path).unlink(missing_ok=True)
+                    return
+                existing = self.find_newest_save()
+                if existing:
+                    rom_delta.migrate(Path(existing), Path(target_rom_path).with_suffix(".sav"), Path(BACKUP_DIR))
 
-                # --- STEP A: MIGRATE EXISTING SAVE ---
-                existing_save = self.find_newest_save()
-                if existing_save and os.path.exists(existing_save):
-                    ts = time.strftime("%Y%m%d_%H%M%S")
-                    backup_file = os.path.join(BACKUP_DIR, f"save_pre_{remote_version}_{ts}.bak")
+                os.replace(temp_path, target_rom_path)
+                updated = dict(self.ver_data, version=remote_version, rom_file=target_rom_name,
+                               last_updated=time.strftime("%Y-%m-%d %H:%M:%S"))
+                set_current_version(updated)
+                self.ver_data = updated
+                if source and source.parent == Path(ROM_DIR) and source.name == f"Pokemon Legend Black 2 ({version}).nds" and source != Path(target_rom_path):
                     try:
-                        shutil.copy2(existing_save, backup_file)
-                    except Exception:
+                        source.unlink()
+                    except OSError:
                         pass
-
-                    new_sav_name = f"Pokemon Legend Black 2 ({remote_version}).sav"
-                    new_sav_path = os.path.join(ROM_DIR, new_sav_name)
-                    try:
-                        shutil.copy2(existing_save, new_sav_path)
-                    except Exception as se:
-                        print("Save copy warning:", se)
-
-                # --- STEP B: FINALIZE ROM & REMOVE OBSOLETE ROMS ---
-                for f in os.listdir(ROM_DIR):
-                    if f.lower().endswith(".nds") and f != target_rom_name and not f.endswith(".part"):
-                        old_rom_file = os.path.join(ROM_DIR, f)
-                        try:
-                            os.remove(old_rom_file)
-                        except Exception:
-                            pass
-
-                if os.path.exists(target_rom_path):
-                    try: os.remove(target_rom_path)
-                    except Exception: pass
-                os.rename(temp_path, target_rom_path)
-
-                # --- STEP C: UPDATE VERSION.JSON ---
-                self.ver_data["version"] = remote_version
-                self.ver_data["rom_file"] = target_rom_name
-                self.ver_data["last_updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                set_current_version(self.ver_data)
 
                 def on_done():
                     self.close_overlay()
                     messagebox.showinfo(
                         "Thành công",
-                        f"Đã cập nhật lên {remote_version} thành công!\nSave của bạn đã được chuyển sang bản mới và bảo toàn 100%.\nBạn có thể bấm [VÀO GAME] ngay."
+                        f"Đã cập nhật lên {remote_version} thành công!\nĐã kiểm tra ROM mới.\nBạn có thể bấm [VÀO GAME] ngay."
                     )
                     self.refresh_all_status()
 
                 self.root.after(0, on_done)
 
             except Exception as e:
+                if self.dl_cancelled:
+                    return
                 def on_err(err=e):
                     self.close_overlay()
                     if os.path.exists(temp_path):
@@ -1536,6 +1540,12 @@ class LauncherGUI:
 
                 self.root.after(0, on_err)
 
+            finally:
+                if self.dl_cancelled:
+                    self.root.after(0, self.close_overlay)
+                self._rom_busy = False
+
+        self._rom_busy = True
         threading.Thread(target=worker, daemon=True).start()
 
     def check_and_update(self):
@@ -1601,9 +1611,7 @@ class LauncherGUI:
             return
 
         self.start_unified_download(
-            download_url=nds_asset["browser_download_url"],
-            remote_version=remote_v,
-            file_size=nds_asset.get("size", 362560104)
+            nds_asset, remote_v, remote_data["assets"]
         )
 
     def trigger_startup_update_check(self):
@@ -1653,9 +1661,7 @@ class LauncherGUI:
                         )
                         if ans:
                             self.start_unified_download(
-                                download_url=nds_asset["browser_download_url"],
-                                remote_version=remote_v,
-                                file_size=nds_asset.get("size", 362560104)
+                                nds_asset, remote_v, remote_data["assets"]
                             )
 
                     self.root.after(0, notify_user)

@@ -1,6 +1,7 @@
 package me.magnum.melonds.legend
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -114,6 +115,19 @@ internal class CloudSave(context: Context) {
             else if (prefs.contains("rev.${account.id}")) "Save đã đồng bộ."
             else "Sẵn sàng tự đồng bộ khi bạn lưu trong game."
         }
+    }
+
+    fun hasConflict(): Boolean = synchronized(lock) {
+        val id = account()?.id ?: return@synchronized false
+        prefs.getString("status.$id", "") == "conflict"
+    }
+
+    fun addStatusListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun removeStatusListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
     fun canContinue(accountId: String, baseline: String): Boolean = synchronized(lock) {
