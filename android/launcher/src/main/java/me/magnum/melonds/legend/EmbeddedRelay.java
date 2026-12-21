@@ -83,7 +83,7 @@ final class EmbeddedRelay extends Thread {
                 if (op == 1) {
                     closeSocket();
                     socket = new Socket();
-                    socket.connect(new InetSocketAddress("209.151.147.188", 443), 3500);
+                    socket.connect(new InetSocketAddress("160.250.180.113", 443), 3500);
                     socket.setTcpNoDelay(true);
                     socket.setSoTimeout(15);
                     Log.i("EmbeddedDraStic", "TCP connected from embedded core");
