@@ -40,11 +40,11 @@ internal class CloudSave(context: Context) {
 
     class HttpFailure(val status: Int, val code: String) : IOException(
         when (code) {
-            "oauth_unconfigured" -> "Đăng nhập Google đang chờ cấu hình máy chủ."
-            "sign_in_required" -> "Phiên đã hết hạn. Hãy đăng nhập lại bằng Google."
-            "save_has_changed" -> "Cloud có tiến trình khác. Hãy chọn giữ save trên máy hoặc khôi phục từ cloud."
-            "invalid_oauth_claim" -> "Phiên đăng nhập đã hết hạn. Hãy thử đăng nhập lại."
-            else -> "Cloud save tạm thời không khả dụng (HTTP $status)."
+            "oauth_unconfigured" -> tr("Đăng nhập Google đang chờ cấu hình máy chủ.")
+            "sign_in_required" -> tr("Phiên đã hết hạn. Hãy đăng nhập lại bằng Google.")
+            "save_has_changed" -> tr("Cloud có tiến trình khác. Hãy chọn giữ save trên máy hoặc khôi phục từ cloud.")
+            "invalid_oauth_claim" -> tr("Phiên đăng nhập đã hết hạn. Hãy thử đăng nhập lại.")
+            else -> tr("Cloud save tạm thời không khả dụng (HTTP {}).", status)
         }
     )
 
@@ -58,7 +58,7 @@ internal class CloudSave(context: Context) {
         val response = json("POST", "/v1/oauth/start", json = JSONObject().put("app", app.packageName))
         val address = Uri.parse(response.getString("authorizationUrl"))
         if (address.scheme != "https" || address.host != "accounts.google.com") {
-            throw IOException("Địa chỉ Google sign-in không hợp lệ.")
+            throw IOException(tr("Địa chỉ Google sign-in không hợp lệ."))
         }
         synchronized(lock) {
             writeSecret(flow, JSONObject().put("proof", response.getString("proof"))
@@ -69,18 +69,18 @@ internal class CloudSave(context: Context) {
 
     fun completeSignIn(uri: Uri) = synchronized(networkLock) {
         val proof = synchronized(lock) {
-            val pending = readSecret(flow) ?: throw IOException("Hãy bắt đầu đăng nhập từ cài đặt launcher.")
+            val pending = readSecret(flow) ?: throw IOException(tr("Hãy bắt đầu đăng nhập từ cài đặt launcher."))
             if (pending.getLong("expires") < System.currentTimeMillis()) {
                 flow.delete()
-                throw IOException("Phiên đăng nhập đã hết hạn. Hãy thử lại.")
+                throw IOException(tr("Phiên đăng nhập đã hết hạn. Hãy thử lại."))
             }
             pending.getString("proof")
         }
         val claim = uri.getQueryParameter("claim")
-            ?: throw IOException("Chưa hoàn thành đăng nhập Google.")
+            ?: throw IOException(tr("Chưa hoàn thành đăng nhập Google."))
         val response = json("POST", "/v1/oauth/claim", json = JSONObject().put("claim", claim).put("proof", proof))
         val id = response.getString("account")
-        if (!digestPattern.matches(id)) throw IOException("Tài khoản cloud không hợp lệ.")
+        if (!digestPattern.matches(id)) throw IOException(tr("Tài khoản cloud không hợp lệ."))
         synchronized(lock) {
             writeSecret(credentials, response)
             flow.delete()
@@ -108,12 +108,12 @@ internal class CloudSave(context: Context) {
 
     fun describe(account: Account): String = synchronized(lock) {
         when (prefs.getString("status.${account.id}", "")) {
-            "conflict" -> "Có hai tiến trình khác nhau. Hãy chọn bản muốn giữ."
-            "expired" -> "Phiên đã hết hạn. Hãy đăng nhập lại."
-            "invalid" -> "Không thể đồng bộ file save đang chờ. Save trong máy vẫn còn."
-            else -> if (pending(account.id).baseFile.isFile) "Có save đang chờ đồng bộ."
-            else if (prefs.contains("rev.${account.id}")) "Save đã đồng bộ."
-            else "Sẵn sàng tự đồng bộ khi bạn lưu trong game."
+            "conflict" -> tr("Có hai tiến trình khác nhau. Hãy chọn bản muốn giữ.")
+            "expired" -> tr("Phiên đã hết hạn. Hãy đăng nhập lại.")
+            "invalid" -> tr("Không thể đồng bộ file save đang chờ. Save trong máy vẫn còn.")
+            else -> if (pending(account.id).baseFile.isFile) tr("Có save đang chờ đồng bộ.")
+            else if (prefs.contains("rev.${account.id}")) tr("Save đã đồng bộ.")
+            else tr("Sẵn sàng tự đồng bộ khi bạn lưu trong game.")
         }
     }
 
@@ -202,8 +202,8 @@ internal class CloudSave(context: Context) {
 
     fun restore(expected: String, apply: (ByteArray) -> Unit) = synchronized(networkLock) {
         val current = requireAccount()
-        val latest = fetch(current) ?: throw IOException("Tài khoản chưa có save trên cloud.")
-        if (latest.revision != expected) throw IOException("Cloud vừa thay đổi. Hãy kiểm tra tiến trình lại.")
+        val latest = fetch(current) ?: throw IOException(tr("Tài khoản chưa có save trên cloud."))
+        if (latest.revision != expected) throw IOException(tr("Cloud vừa thay đổi. Hãy kiểm tra tiến trình lại."))
         apply(latest.data)
         synchronized(lock) {
             record(current.id, latest.revision, latest.data)
@@ -215,9 +215,9 @@ internal class CloudSave(context: Context) {
         try {
             return request("GET", "/v1/save", current.token) { connection ->
                 val revision = connection.getHeaderField("ETag")?.trim('"').orEmpty()
-                if (!revisionPattern.matches(revision)) throw IOException("Phiên bản save cloud không hợp lệ.")
+                if (!revisionPattern.matches(revision)) throw IOException(tr("Phiên bản save cloud không hợp lệ."))
                 val data = DraSticGameFiles.readSave(connection.inputStream)
-                if (hex(data) != connection.getHeaderField("X-Save-SHA256")) throw IOException("Mã kiểm tra save cloud không khớp.")
+                if (hex(data) != connection.getHeaderField("X-Save-SHA256")) throw IOException(tr("Mã kiểm tra save cloud không khớp."))
                 Remote(data, revision, connection.getHeaderField("X-Save-Updated")?.toLongOrNull() ?: 0L)
             }
         } catch (failure: HttpFailure) {
@@ -232,17 +232,17 @@ internal class CloudSave(context: Context) {
             val body = responseJson(connection)
             val revision = body.getString("revision")
             if (!revisionPattern.matches(revision) || body.getString("digest") != hex(data)) {
-                throw IOException("Phản hồi đồng bộ save không hợp lệ.")
+                throw IOException(tr("Phản hồi đồng bộ save không hợp lệ."))
             }
             revision
         }
 
-    private fun requireAccount() = account() ?: throw IOException("Chưa kết nối tài khoản Google.")
+    private fun requireAccount() = account() ?: throw IOException(tr("Chưa kết nối tài khoản Google."))
     private fun pending(id: String) = AtomicFile(File(dir, "$id.sav"))
     private fun status(id: String, status: String) { prefs.edit().putString("status.$id", status).commit() }
     private fun record(id: String, revision: String, data: ByteArray) {
         if (!prefs.edit().putString("rev.$id", revision).putString("digest.$id", hex(data)).remove("status.$id").commit()) {
-            throw IOException("Không lưu được trạng thái cloud.")
+            throw IOException(tr("Không lưu được trạng thái cloud."))
         }
     }
 

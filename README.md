@@ -6,6 +6,7 @@ Bộ khởi chạy chính thức (Official Launcher) cho dự án Pokémon Legen
 - **Tự động tải & cập nhật ROM:** Tự động kết nối máy chủ CDN GitHub Releases để kiểm tra phiên bản mới và tải bản cập nhật ROM trực tiếp.
 - **Bảo toàn Save 100%:** Tự động sao lưu tiến trình save (`.sav`) vào thư mục `backups/`, tự động di chuyển và đồng bộ save sang file ROM mới mỗi khi nâng cấp.
 - **Tích hợp giả lập melonDS:** Thiết lập sẵn cấu hình tối ưu để chơi mượt mà với 1 click.
+- **Ba ngôn ngữ:** Tiếng Việt, English và Español, đổi ngay trên màn hình chính. Bản dịch nằm trong `assets/languages/launcher.json`, dùng chung cho Windows và Android.
 - **Giao diện hiện đại:** Canvas render tối ưu không giật lag, tự động phát hiện trạng thái ROM & Save.
 
 ## Cấu trúc thư mục khi giải nén

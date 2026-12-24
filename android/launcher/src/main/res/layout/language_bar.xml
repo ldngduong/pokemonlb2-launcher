@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every language under its own name, so it can be found from any other language. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/languageBar"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="top|end"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="12dp">
+
+    <ImageView
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_globe" />
+
+    <Button
+        android:id="@+id/btnLanguageVi"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_pill_dark"
+        android:fontFamily="@font/fz_univers_bold"
+        android:minWidth="0dp"
+        android:paddingHorizontal="13dp"
+        android:singleLine="true"
+        android:stateListAnimator="@null"
+        android:text="Tiếng Việt"
+        android:textAllCaps="false"
+        android:textColor="@color/text_white"
+        android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/btnLanguageEn"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_pill_dark"
+        android:fontFamily="@font/fz_univers_bold"
+        android:minWidth="0dp"
+        android:paddingHorizontal="13dp"
+        android:singleLine="true"
+        android:stateListAnimator="@null"
+        android:text="English"
+        android:textAllCaps="false"
+        android:textColor="@color/text_white"
+        android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/btnLanguageEs"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_pill_dark"
+        android:fontFamily="@font/fz_univers_bold"
+        android:minWidth="0dp"
+        android:paddingHorizontal="13dp"
+        android:singleLine="true"
+        android:stateListAnimator="@null"
+        android:text="Español"
+        android:textAllCaps="false"
+        android:textColor="@color/text_white"
+        android:textSize="13sp" />
+
+</LinearLayout>

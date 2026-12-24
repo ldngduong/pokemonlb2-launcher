@@ -7,6 +7,7 @@ import rom_delta
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 from launcher_updates import APP_VERSION, connection_error, download_update, latest_update, mark_started, open_https, start_replacement
 from windows_cloud_save import WindowsCloudSave, game_save, snapshot, run_cloud_watch, write_save
+from launcher_language import LANGUAGES, current_language, release_notes, set_language, tr
 from melonds_config import (
     SPEED_OPTIONS,
     SPEED_TO_LABEL,
@@ -72,6 +73,15 @@ def get_custom_font(size, bold=True):
             except Exception:
                 pass
     return ImageFont.load_default()
+
+def fitted_text(draw, text, size, bold, width):
+    """Font and bounds of a button label, made smaller when a translation is too long."""
+    while True:
+        font = get_custom_font(size, bold=bold)
+        bounds = draw.textbbox((0, 0), text, font=font)
+        if bounds[2] - bounds[0] <= width or size <= 28:
+            return font, bounds
+        size -= 2
 
 # Fast BPS engine
 class BPS:
@@ -221,6 +231,7 @@ class LauncherGUI:
         init_environment()
         self.ver_data = get_current_version()
         self.launcher_settings = load_launcher_settings(APP_DIR)
+        set_language(self.launcher_settings["language"])
         self.current_save_info = None
         self.settings_tab = 'save'
         self.cloud = None
@@ -341,7 +352,7 @@ class LauncherGUI:
         # ROM and save status
         self.status_item = self.canvas.create_text(
             47, 512, anchor="w", justify="left",
-            text="Đang kiểm tra trạng thái...",
+            text=tr("Đang kiểm tra trạng thái..."),
             font=("Segoe UI", 9), fill="#94A3B8", tags="status_badge"
         )
 
@@ -386,8 +397,7 @@ class LauncherGUI:
             outline=border_color,
             width=border_w * scale if border_color else 0
         )
-        t_font = get_custom_font(font_size * scale, bold=bold)
-        bbox = d.textbbox((0, 0), text, font=t_font)
+        t_font, bbox = fitted_text(d, text, font_size * scale, bold, (w - 16) * scale)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
         tx = (w * scale - tw) // 2 - bbox[0]
@@ -412,8 +422,7 @@ class LauncherGUI:
             outline=border_color,
             width=border_w * scale if border_color else 0
         )
-        t_font = get_custom_font(font_size * scale, bold=bold)
-        bbox = d.textbbox((0, 0), text, font=t_font)
+        t_font, bbox = fitted_text(d, text, font_size * scale, bold, (w - 16) * scale)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
         ty = (h * scale - th) // 2 - bbox[1]
@@ -443,10 +452,11 @@ class LauncherGUI:
         return ImageTk.PhotoImage(resized)
 
     def render_buttons(self):
+        self.canvas.delete("btn_play", "btn_update", "btn_settings")
         # Button 1: VÀO GAME
         w1, h1 = 145, 42
-        self.img_play_normal = self.make_pill_texture(w1, h1, (255, 255, 255, 255), None, 0, "VÀO GAME", (0, 0, 0, 255))
-        self.img_play_hover = self.make_pill_texture(w1, h1, (235, 240, 250, 255), (56, 189, 248, 255), 1, "VÀO GAME", (0, 0, 0, 255))
+        self.img_play_normal = self.make_pill_texture(w1, h1, (255, 255, 255, 255), None, 0, tr("VÀO GAME"), (0, 0, 0, 255))
+        self.img_play_hover = self.make_pill_texture(w1, h1, (235, 240, 250, 255), (56, 189, 248, 255), 1, tr("VÀO GAME"), (0, 0, 0, 255))
         self.btn_play_pos = (45, 436)
         self.item_play = self.canvas.create_image(self.btn_play_pos[0], self.btn_play_pos[1], anchor="nw", image=self.img_play_normal, tags="btn_play")
         self.canvas.tag_bind("btn_play", "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(self.item_play, image=self.img_play_hover)))
@@ -455,8 +465,8 @@ class LauncherGUI:
 
         # Button 2: UPDATE
         w2, h2 = 125, 42
-        self.img_update_normal = self.make_pill_texture(w2, h2, (10, 15, 25, 160), (255, 255, 255, 200), 1, "UPDATE", (255, 255, 255, 255))
-        self.img_update_hover = self.make_pill_texture(w2, h2, (255, 255, 255, 40), (255, 255, 255, 255), 2, "UPDATE", (255, 255, 255, 255))
+        self.img_update_normal = self.make_pill_texture(w2, h2, (10, 15, 25, 160), (255, 255, 255, 200), 1, tr("UPDATE"), (255, 255, 255, 255))
+        self.img_update_hover = self.make_pill_texture(w2, h2, (255, 255, 255, 40), (255, 255, 255, 255), 2, tr("UPDATE"), (255, 255, 255, 255))
         self.btn_update_pos = (205, 436)
         self.item_update = self.canvas.create_image(self.btn_update_pos[0], self.btn_update_pos[1], anchor="nw", image=self.img_update_normal, tags="btn_update")
         self.canvas.tag_bind("btn_update", "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(self.item_update, image=self.img_update_hover)))
@@ -465,13 +475,43 @@ class LauncherGUI:
 
         # Button 3: CÀI ĐẶT
         w3, h3 = 125, 42
-        self.img_settings_normal = self.make_pill_texture(w3, h3, (10, 15, 25, 160), (255, 255, 255, 200), 1, "CÀI ĐẶT", (255, 255, 255, 255))
-        self.img_settings_hover = self.make_pill_texture(w3, h3, (255, 255, 255, 40), (255, 255, 255, 255), 2, "CÀI ĐẶT", (255, 255, 255, 255))
+        self.img_settings_normal = self.make_pill_texture(w3, h3, (10, 15, 25, 160), (255, 255, 255, 200), 1, tr("CÀI ĐẶT"), (255, 255, 255, 255))
+        self.img_settings_hover = self.make_pill_texture(w3, h3, (255, 255, 255, 40), (255, 255, 255, 255), 2, tr("CÀI ĐẶT"), (255, 255, 255, 255))
         self.btn_settings_pos = (345, 436)
         self.item_settings = self.canvas.create_image(self.btn_settings_pos[0], self.btn_settings_pos[1], anchor="nw", image=self.img_settings_normal, tags="btn_settings")
         self.canvas.tag_bind("btn_settings", "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(self.item_settings, image=self.img_settings_hover)))
         self.canvas.tag_bind("btn_settings", "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(self.item_settings, image=self.img_settings_normal)))
         self.canvas.tag_bind("btn_settings", "<Button-1>", lambda e: self.show_settings_overlay())
+
+        self.render_language_bar()
+
+    def render_language_bar(self):
+        """Every language under its own name, so it can be found from any other language."""
+        self.canvas.delete("language_bar")
+        width, height, gap = 104, 34, 8
+        x = WIN_W - 20 - (width + gap) * len(LANGUAGES) + gap
+        size = 24 * 4
+        globe = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        painter = ImageDraw.Draw(globe)
+        color, edge = (255, 255, 255, 255), size - 5
+        painter.ellipse((4, 4, edge, edge), fill=(10, 15, 25, 160), outline=color, width=6)
+        painter.ellipse((30, 4, size - 31, edge), outline=color, width=6)
+        painter.line((4, size // 2, edge, size // 2), fill=color, width=6)
+        self.img_globe = ImageTk.PhotoImage(globe.resize((24, 24), Image.Resampling.LANCZOS))
+        self.canvas.create_image(x - 34, 59, anchor="nw", image=self.img_globe, tags="language_bar")
+        self.language_images = []
+        for code, name in LANGUAGES.items():
+            if code == current_language():
+                normal = hover = self.make_pill_texture(width, height, (255, 255, 255, 255), None, 0, name, (0, 0, 0, 255))
+            else:
+                normal = self.make_pill_texture(width, height, (10, 15, 25, 160), (255, 255, 255, 200), 1, name, (255, 255, 255, 255))
+                hover = self.make_pill_texture(width, height, (60, 65, 75, 200), (255, 255, 255, 255), 2, name, (255, 255, 255, 255))
+            self.language_images += [normal, hover]
+            item = self.canvas.create_image(x, 54, anchor="nw", image=normal, tags="language_bar")
+            self.canvas.tag_bind(item, "<Enter>", lambda e, item=item, im=hover: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(item, image=im)))
+            self.canvas.tag_bind(item, "<Leave>", lambda e, item=item, im=normal: (self.canvas.config(cursor=""), self.canvas.itemconfig(item, image=im)))
+            self.canvas.tag_bind(item, "<Button-1>", lambda e, code=code: self.change_language(code))
+            x += width + gap
 
     def on_start_drag(self, event):
         if self.is_overlay_open:
@@ -656,10 +696,10 @@ class LauncherGUI:
     def update_status_badge(self):
         rom_path, v = self.get_current_rom_info()
         has_rom = rom_path is not None and os.path.exists(rom_path)
-        save_txt = "Save: Sẵn sàng" if self.current_save_info else "Save: Chưa có"
-        ver_display = v or self.ver_data.get("version") or "Chưa có ROM"
+        save_txt = tr("Save: Sẵn sàng") if self.current_save_info else tr("Save: Chưa có")
+        ver_display = v or self.ver_data.get("version") or tr("Chưa có ROM")
 
-        txt = f"Phiên bản ROM: {ver_display}\n{save_txt}"
+        txt = tr("Phiên bản ROM: {}\n{}", ver_display, save_txt)
         col = "#94A3B8" if has_rom else "#F87171"
 
         self.canvas.itemconfig(self.status_item, text=txt, fill=col)
@@ -702,7 +742,7 @@ class LauncherGUI:
         emu_path = self.resolve_emu_path()
         if not emu_path:
             default_emu = os.path.join(EMU_DIR, "melonDS.exe")
-            messagebox.showerror("Lỗi", f"Không tìm thấy emulator melonDS.exe tại:\n{default_emu}")
+            messagebox.showerror(tr("Lỗi"), tr("Không tìm thấy emulator melonDS.exe tại:\n{}", default_emu))
             return
 
         self.launcher_settings = load_launcher_settings(APP_DIR)
@@ -726,7 +766,7 @@ class LauncherGUI:
                     path, baseline, account = tracking
                     self.start_cloud_watcher(self.cloud.track(path, self.game_proc.pid, baseline, account))
                 except Exception:
-                    messagebox.showwarning("Cloud save", "Chưa khởi động được đồng bộ tự động. Save trong game vẫn được lưu trên máy.")
+                    messagebox.showwarning(tr("Cloud save"), tr("Chưa khởi động được đồng bộ tự động. Save trong game vẫn được lưu trên máy."))
 
             if self.launcher_settings.get("auto_fast_forward"):
                 ff_qt = self.launcher_settings["ff_hotkey_qt"]
@@ -751,7 +791,7 @@ class LauncherGUI:
             threading.Thread(target=monitor_game, daemon=True).start()
 
         except Exception as e:
-            messagebox.showerror("Lỗi khởi chạy", str(e))
+            messagebox.showerror(tr("Lỗi khởi chạy"), str(e))
 
     def start_cloud_watcher(self, generation):
         command = [sys.executable] if getattr(sys, 'frozen', False) else [sys.executable, __file__]
@@ -779,7 +819,7 @@ class LauncherGUI:
         def done(result, error):
             self.cloud_busy = False
             if error:
-                messagebox.showerror("Cloud save", str(error))
+                messagebox.showerror(tr("Cloud save"), str(error))
             else:
                 finished(result)
 
@@ -795,7 +835,7 @@ class LauncherGUI:
 
     def open_cloud_save(self, event):
         if self.cloud is None:
-            messagebox.showerror("Cloud save", "Không mở được thư mục đồng bộ trên Windows.")
+            messagebox.showerror(tr("Cloud save"), tr("Không mở được thư mục đồng bộ trên Windows."))
             return
         if self.cloud_busy:
             return
@@ -806,8 +846,8 @@ class LauncherGUI:
         menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
         menu.add_command(label=self.cloud.status(account), state='disabled')
         menu.add_separator()
-        menu.add_command(label='Đăng nhập lại bằng Google', command=self.cloud_sign_in)
-        menu.add_command(label='Đăng xuất', command=lambda: self.cloud_task(self.cloud.sign_out, self.cloud_signed_out))
+        menu.add_command(label=tr("Đăng nhập lại bằng Google"), command=self.cloud_sign_in)
+        menu.add_command(label=tr("Đăng xuất"), command=lambda: self.cloud_task(self.cloud.sign_out, self.cloud_signed_out))
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -815,7 +855,7 @@ class LauncherGUI:
 
     def cloud_sign_in(self):
         if self.is_game_running():
-            messagebox.showinfo("Cloud save", "Hãy lưu trong game và đóng melonDS trước khi đổi tài khoản.")
+            messagebox.showinfo(tr("Cloud save"), tr("Hãy lưu trong game và đóng melonDS trước khi đổi tài khoản."))
             return
 
         def signed_in(_):
@@ -825,15 +865,15 @@ class LauncherGUI:
         self.cloud_task(self.cloud.sign_in, signed_in)
 
     def cloud_signed_out(self, revoked):
-        text = "Đã đăng xuất. Save trong máy vẫn còn." if revoked else (
-            "Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên.")
+        text = tr("Đã đăng xuất. Save trong máy vẫn còn.") if revoked else (
+            tr("Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên."))
         self.show_settings_overlay()
-        messagebox.showinfo("Cloud save", text)
+        messagebox.showinfo(tr("Cloud save"), text)
 
     def open_sync_menu(self, event):
         menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
-        menu.add_command(label='Đẩy save lên Cloud', command=lambda: self.cloud_compare(restore=False))
-        menu.add_command(label='Kéo save từ Cloud về', command=lambda: self.cloud_compare(restore=True))
+        menu.add_command(label=tr("Đẩy save lên Cloud"), command=lambda: self.cloud_compare(restore=False))
+        menu.add_command(label=tr("Kéo save từ Cloud về"), command=lambda: self.cloud_compare(restore=True))
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -841,14 +881,14 @@ class LauncherGUI:
 
     def cloud_compare(self, restore):
         if self.cloud is None:
-            messagebox.showerror("Đồng bộ tiến trình", "Không mở được thư mục đồng bộ trên Windows.")
+            messagebox.showerror(tr("Đồng bộ tiến trình"), tr("Không mở được thư mục đồng bộ trên Windows."))
             return
         if self.is_game_running():
-            messagebox.showinfo("Cloud save", "Hãy lưu trong game và đóng melonDS trước khi chọn tiến trình.")
+            messagebox.showinfo(tr("Cloud save"), tr("Hãy lưu trong game và đóng melonDS trước khi chọn tiến trình."))
             return
         account = self.cloud.account()
         if not account:
-            messagebox.showinfo("Đồng bộ tiến trình", "Bấm thẻ tài khoản trong Cài đặt để đăng nhập.")
+            messagebox.showinfo(tr("Đồng bộ tiến trình"), tr("Bấm thẻ tài khoản trong Cài đặt để đăng nhập."))
             return
 
         def fetch():
@@ -858,25 +898,25 @@ class LauncherGUI:
         def choose(result):
             path, local, remote = result
             if restore and remote is None:
-                messagebox.showinfo("Kéo save từ Cloud về", "Tài khoản này chưa có save trên Cloud.")
+                messagebox.showinfo(tr("Kéo save từ Cloud về"), tr("Tài khoản này chưa có save trên Cloud."))
                 return
             if not restore and local is None:
-                messagebox.showinfo("Đẩy save lên Cloud", "Máy này chưa có save. Hãy lưu trong game trước.")
+                messagebox.showinfo(tr("Đẩy save lên Cloud"), tr("Máy này chưa có save. Hãy lưu trong game trước."))
                 return
-            title = 'Kéo save từ Cloud về' if restore else 'Đẩy save lên Cloud'
-            prompt = ('Save đang chơi trên máy sẽ được sao lưu trước khi thay.' if restore else
-                      'Dùng tiến trình trên máy này làm bản Cloud mới nhất.')
+            title = tr("Kéo save từ Cloud về") if restore else tr("Đẩy save lên Cloud")
+            prompt = (tr("Save đang chơi trên máy sẽ được sao lưu trước khi thay.") if restore else
+                      tr("Dùng tiến trình trên máy này làm bản Cloud mới nhất."))
             if (not remote or remote[1] != local) and not messagebox.askyesno(title, prompt):
                 return
 
             def apply():
                 if self.is_game_running() or path != game_save(self.get_current_rom_info()[0]):
-                    raise OSError("Hãy đóng melonDS và kiểm tra lại ROM hiện tại.")
+                    raise OSError(tr("Hãy đóng melonDS và kiểm tra lại ROM hiện tại."))
                 self.cloud.choose(account['account'], path, local, remote, BACKUP_DIR, restore)
 
             def applied(_):
                 self.refresh_all_status()
-                messagebox.showinfo("Cloud save", "Đã khôi phục save từ cloud." if restore else "Save trên máy đã đồng bộ lên cloud.")
+                messagebox.showinfo(tr("Cloud save"), tr("Đã khôi phục save từ cloud.") if restore else tr("Save trên máy đã đồng bộ lên cloud."))
 
             self.cloud_task(apply, applied)
 
@@ -1022,9 +1062,8 @@ class LauncherGUI:
             if conflicts:
                 joined = ", ".join(conflicts)
                 ans = messagebox.askyesno(
-                    "Trùng phím điều khiển DS",
-                    f"Phím '{label}' đang trùng với nút DS [{joined}] trong melonDS.\n\n"
-                    f"Bạn vẫn muốn gán phím '{label}' để bật/tắt Fast Forward chứ?"
+                    tr("Trùng phím điều khiển DS"),
+                    tr("Phím '{}' đang trùng với nút DS [{}] trong melonDS.\n\nBạn vẫn muốn gán phím '{}' để bật/tắt Fast Forward chứ?", label, joined, label)
                 )
                 if not ans:
                     self.show_settings_overlay()
@@ -1053,7 +1092,7 @@ class LauncherGUI:
         card = Image.new("RGBA", (width, height))
         draw = ImageDraw.Draw(card)
         draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=16, fill="#111111", outline="#353535", width=2)
-        draw.text((32, 21), "Cài đặt", font=get_custom_font(24), fill="white")
+        draw.text((32, 21), tr("Cài đặt"), font=get_custom_font(24), fill="white")
         self.modal_card_photo = ImageTk.PhotoImage(card)
         background = self.canvas.create_image(left, top, anchor="nw", image=self.modal_card_photo, tags="modal_layer")
         self._modal_refs.append(self.modal_card_photo)
@@ -1075,8 +1114,8 @@ class LauncherGUI:
                     self.make_rounded_box_texture(w, h, 10, hover, line, 1, text, fg, font_size=13, chevron=chevron), callback)
 
         account = self.cloud.account() if self.cloud else None
-        email = account['email'] if account else 'Đăng nhập bằng Google'
-        name = (account.get('name') or email.split('@')[0]) if account else 'Chưa đăng nhập'
+        email = account['email'] if account else tr("Đăng nhập bằng Google")
+        name = (account.get('name') or email.split('@')[0]) if account else tr("Chưa đăng nhập")
 
         def profile_image(background_color):
             panel = Image.new('RGBA', (516, 72))
@@ -1095,11 +1134,11 @@ class LauncherGUI:
 
         control(32, 64, profile_image('#1b1b1b'), profile_image('#282828'), self.open_cloud_save)
         speed_tab = self.settings_tab == 'speed'
-        pill(32, 152, 252, 40, 'Save', lambda event: self.select_settings_tab('save'), not speed_tab)
-        pill(296, 152, 252, 40, 'Tốc độ', lambda event: self.select_settings_tab('speed'), speed_tab)
+        pill(32, 152, 252, 40, tr("Save"), lambda event: self.select_settings_tab('save'), not speed_tab)
+        pill(296, 152, 252, 40, tr("Tốc độ"), lambda event: self.select_settings_tab('speed'), speed_tab)
 
         if speed_tab:
-            labels = ('Tốc độ Fast Forward', 'Tự động bật Fast Forward', 'Phím tắt bật/tắt')
+            labels = (tr("Tốc độ Fast Forward"), tr("Tự động bật Fast Forward"), tr("Phím tắt bật/tắt"))
             for index, label in enumerate(labels):
                 y = 212 + index * 54
                 self.canvas.create_text(left + 43, top + y + 19, text=label, fill='#eeeeee',
@@ -1109,18 +1148,18 @@ class LauncherGUI:
             pill(342, 212, 206, 38, speed_label,
                  lambda event: self._toggle_speed_dropdown(left + 342, top + 250, 206), chevron=True)
             auto = self.launcher_settings.get('auto_fast_forward', False)
-            pill(432, 266, 116, 38, 'Bật' if auto else 'Tắt', lambda event: self._on_toggle_auto_ff(), auto)
+            pill(432, 266, 116, 38, tr("Bật") if auto else tr("Tắt"), lambda event: self._on_toggle_auto_ff(), auto)
             hotkey = self.launcher_settings.get('ff_hotkey_label') or qt_key_to_label(self.launcher_settings.get('ff_hotkey_qt', 16777217))
-            pill(342, 320, 206, 38, 'Nhấn phím… (Esc để hủy)' if was_capturing else hotkey,
+            pill(342, 320, 206, 38, tr("Nhấn phím… (Esc để hủy)") if was_capturing else hotkey,
                  lambda event: self._start_hotkey_capture())
         else:
-            pill(32, 212, 516, 43, 'Đồng bộ tiến trình', self.open_sync_menu, True)
-            pill(32, 268, 252, 43, 'Mở thư mục game', lambda event: self.open_game_folder())
-            pill(296, 268, 252, 43, 'Quét và chuẩn hóa save', lambda event: self.on_click_sync_save())
-            pill(32, 324, 252, 43, 'Xuất file save', self.open_export_menu)
-            pill(296, 324, 252, 43, 'Mở thư mục backup save', lambda event: self.open_game_folder(BACKUP_DIR))
+            pill(32, 212, 516, 43, tr("Đồng bộ tiến trình"), self.open_sync_menu, True)
+            pill(32, 268, 252, 43, tr("Mở thư mục game"), lambda event: self.open_game_folder())
+            pill(296, 268, 252, 43, tr("Quét và chuẩn hóa save"), lambda event: self.on_click_sync_save())
+            pill(32, 324, 252, 43, tr("Xuất file save"), self.open_export_menu)
+            pill(296, 324, 252, 43, tr("Mở thư mục backup save"), lambda event: self.open_game_folder(BACKUP_DIR))
 
-        close = self.canvas.create_text(left + width - 32, top + 36, text='×', fill='#cccccc',
+        close = self.canvas.create_text(left + width - 32, top + 36, text="×", fill='#cccccc',
                                         font=('Segoe UI', 20), tags='modal_layer')
         self.canvas.tag_bind(close, '<Button-1>', lambda event: self.close_overlay())
 
@@ -1128,10 +1167,17 @@ class LauncherGUI:
         self.settings_tab = tab
         self.show_settings_overlay()
 
+    def change_language(self, code):
+        set_language(code)
+        self.launcher_settings["language"] = code
+        self.launcher_settings = save_launcher_settings(APP_DIR, self.launcher_settings)
+        self.render_buttons()
+        self.refresh_all_status()
+
     def open_export_menu(self, event):
         menu = tk.Menu(self.root, tearoff=False, bg='#151515', fg='#ffffff', activebackground='#383838', activeforeground='#ffffff')
-        menu.add_command(label='Save đang chơi trên máy', command=lambda: self.export_save(from_cloud=False))
-        menu.add_command(label='Save trên cloud', command=lambda: self.export_save(from_cloud=True))
+        menu.add_command(label=tr("Save đang chơi trên máy"), command=lambda: self.export_save(from_cloud=False))
+        menu.add_command(label=tr("Save trên cloud"), command=lambda: self.export_save(from_cloud=True))
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -1141,33 +1187,33 @@ class LauncherGUI:
         def load():
             if from_cloud:
                 if self.cloud is None or not self.cloud.account():
-                    raise OSError('Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud.')
+                    raise OSError(tr("Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud."))
                 latest = self.cloud.latest()
                 if latest is None:
-                    raise OSError('Tài khoản chưa có save trên cloud.')
+                    raise OSError(tr("Tài khoản chưa có save trên cloud."))
                 return 'Pokemon Legend Black 2 - cloud.sav', latest[1]
             path = self.detect_and_sync_save()
             if not path:
-                raise OSError('Máy này chưa có file save để xuất.')
+                raise OSError(tr("Máy này chưa có file save để xuất."))
             source = Path(path)
             return source.name, source.read_bytes()
 
         def choose(result):
             name, data = result
             destination = filedialog.asksaveasfilename(parent=self.root, initialfile=name, defaultextension='.sav',
-                                                        filetypes=[('Save Pokémon', '*.sav')])
+                                                        filetypes=[(tr("Save Pokémon"), '*.sav')])
             if not destination:
                 return
             target = Path(destination).resolve()
             canonical_folder = Path(ROM_DIR).resolve()
             if target.is_relative_to(canonical_folder):
-                messagebox.showerror('Xuất file save', 'Chọn thư mục đích bên ngoài thư mục ROM để giữ nguyên save đang chơi.')
+                messagebox.showerror(tr("Xuất file save"), tr("Chọn thư mục đích bên ngoài thư mục ROM để giữ nguyên save đang chơi."))
                 return
 
             def save():
                 write_save(target, data)
 
-            self.cloud_task(save, lambda _: messagebox.showinfo('Xuất file save', 'Đã xuất bản sao save.'))
+            self.cloud_task(save, lambda _: messagebox.showinfo(tr("Xuất file save"), tr("Đã xuất bản sao save.")))
 
         self.cloud_task(load, choose)
 
@@ -1176,16 +1222,16 @@ class LauncherGUI:
         try:
             os.startfile(folder)
         except Exception as e:
-            messagebox.showerror("Lỗi", f"Không thể mở thư mục:\n{e}")
+            messagebox.showerror(tr("Lỗi"), tr("Không thể mở thư mục:\n{}", e))
 
     def on_click_sync_save(self):
         found = self.detect_and_sync_save()
         self.refresh_all_status()
         if found:
-            msg = f"Đã quét và đồng bộ Save thành công!\n\nFile save: {self.current_save_info['name']}\nDung lượng: {self.current_save_info['size_kb']} KB"
+            msg = tr("Đã quét và đồng bộ Save thành công!\n\nFile save: {}\nDung lượng: {} KB", self.current_save_info['name'], self.current_save_info['size_kb'])
         else:
-            msg = "Chưa phát hiện file save (.sav) nào trong thư mục Game.\nBạn có thể kéo thả file save của mình vào thư mục Game (rom/) rồi quét lại."
-        messagebox.showinfo("Đồng bộ Save", msg)
+            msg = tr("Chưa phát hiện file save (.sav) nào trong thư mục Game.\nBạn có thể kéo thả file save của mình vào thư mục Game (rom/) rồi quét lại.")
+        messagebox.showinfo(tr("Đồng bộ Save"), msg)
         self.show_settings_overlay()
 
     def show_missing_rom_overlay(self):
@@ -1204,8 +1250,8 @@ class LauncherGUI:
         c_draw = ImageDraw.Draw(card_img)
         c_draw.rounded_rectangle([(0, 0), (MW - 1, MH - 1)], radius=16, fill=(11, 15, 25, 250), outline=(30, 41, 59, 255), width=2)
 
-        c_draw.text((MW // 2, 38), "CHƯA CÓ GAME", font=get_custom_font(20, bold=True), fill=(239, 68, 68, 255), anchor="mm")
-        sub = "Vui lòng tải game trực tiếp từ server hoặc tải rom về thư mục game"
+        c_draw.text((MW // 2, 38), tr("CHƯA CÓ GAME"), font=get_custom_font(20, bold=True), fill=(239, 68, 68, 255), anchor="mm")
+        sub = tr("Vui lòng tải game trực tiếp từ server hoặc tải rom về thư mục game")
         c_draw.text((MW // 2, 74), sub, font=get_custom_font(12, bold=False), fill=(148, 163, 184, 255), anchor="mm")
 
         self.missing_card_photo = ImageTk.PhotoImage(card_img)
@@ -1216,24 +1262,24 @@ class LauncherGUI:
         btn_h = 42
 
         # Button 1: Tải game từ server
-        img_dl_n = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 255), None, 0, "TẢI GAME TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=13)
-        img_dl_h = self.make_pill_texture(btn_w, btn_h, (235, 240, 250, 255), (56, 189, 248, 255), 1, "TẢI GAME TỪ SERVER", (0, 0, 0, 255), bold=True, font_size=13)
+        img_dl_n = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 255), None, 0, tr("TẢI GAME TỪ SERVER"), (0, 0, 0, 255), bold=True, font_size=13)
+        img_dl_h = self.make_pill_texture(btn_w, btn_h, (235, 240, 250, 255), (56, 189, 248, 255), 1, tr("TẢI GAME TỪ SERVER"), (0, 0, 0, 255), bold=True, font_size=13)
         it_dl = self.canvas.create_image(x1 + 40, y1 + 120, anchor="nw", image=img_dl_n, tags="modal_layer")
         self.canvas.tag_bind(it_dl, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_dl, image=img_dl_h)))
         self.canvas.tag_bind(it_dl, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_dl, image=img_dl_n)))
         self.canvas.tag_bind(it_dl, "<Button-1>", lambda e: self.trigger_full_download())
 
         # Button 2: Mở thư mục Game
-        img_rom_n = self.make_pill_texture(btn_w, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=13)
-        img_rom_h = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, "MỞ THƯ MỤC GAME", (255, 255, 255, 255), bold=True, font_size=13)
+        img_rom_n = self.make_pill_texture(btn_w, btn_h, (15, 23, 42, 220), (255, 255, 255, 180), 1, tr("MỞ THƯ MỤC GAME"), (255, 255, 255, 255), bold=True, font_size=13)
+        img_rom_h = self.make_pill_texture(btn_w, btn_h, (255, 255, 255, 40), (255, 255, 255, 255), 2, tr("MỞ THƯ MỤC GAME"), (255, 255, 255, 255), bold=True, font_size=13)
         it_rom = self.canvas.create_image(x1 + 40, y1 + 175, anchor="nw", image=img_rom_n, tags="modal_layer")
         self.canvas.tag_bind(it_rom, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_rom, image=img_rom_h)))
         self.canvas.tag_bind(it_rom, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_rom, image=img_rom_n)))
         self.canvas.tag_bind(it_rom, "<Button-1>", lambda e: self.open_game_folder())
 
         # Button 3: Đóng
-        img_close_n = self.make_pill_texture(btn_w, 36, (10, 15, 25, 140), (148, 163, 184, 140), 1, "ĐÓNG", (148, 163, 184, 255), bold=False, font_size=12)
-        img_close_h = self.make_pill_texture(btn_w, 36, (255, 255, 255, 30), (255, 255, 255, 200), 1, "ĐÓNG", (255, 255, 255, 255), bold=False, font_size=12)
+        img_close_n = self.make_pill_texture(btn_w, 36, (10, 15, 25, 140), (148, 163, 184, 140), 1, tr("ĐÓNG"), (148, 163, 184, 255), bold=False, font_size=12)
+        img_close_h = self.make_pill_texture(btn_w, 36, (255, 255, 255, 30), (255, 255, 255, 200), 1, tr("ĐÓNG"), (255, 255, 255, 255), bold=False, font_size=12)
         it_close = self.canvas.create_image(x1 + 40, y1 + 235, anchor="nw", image=img_close_n, tags="modal_layer")
         self.canvas.tag_bind(it_close, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_close, image=img_close_h)))
         self.canvas.tag_bind(it_close, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_close, image=img_close_n)))
@@ -1256,9 +1302,9 @@ class LauncherGUI:
         if self.is_overlay_open or getattr(self, "launcher_update_active", False):
             return
         menu = tk.Menu(self.root, tearoff=False)
-        menu.add_command(label="Cập nhật ROM", command=self.check_and_update)
-        menu.add_command(label=f"Cập nhật Launcher ({APP_VERSION})", command=self.check_launcher_update)
-        menu.add_command(label="Tải lại ROM", command=self.trigger_full_download)
+        menu.add_command(label=tr("Cập nhật ROM"), command=self.check_and_update)
+        menu.add_command(label=tr("Cập nhật Launcher ({})", APP_VERSION), command=self.check_launcher_update)
+        menu.add_command(label=tr("Tải lại ROM"), command=self.trigger_full_download)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -1266,22 +1312,22 @@ class LauncherGUI:
 
     def check_launcher_update(self):
         if not getattr(sys, "frozen", False):
-            messagebox.showinfo("Cập nhật Launcher", "Hãy mở launcher từ bản Windows đã đóng gói.")
+            messagebox.showinfo(tr("Cập nhật Launcher"), tr("Hãy mở launcher từ bản Windows đã đóng gói."))
             return
         if self.is_game_running():
-            messagebox.showwarning("Trò chơi đang chạy", "Lưu trong game và đóng giả lập trước khi cập nhật launcher.")
+            messagebox.showwarning(tr("Trò chơi đang chạy"), tr("Lưu trong game và đóng giả lập trước khi cập nhật launcher."))
             return
         self.launcher_update_active = True
-        self.canvas.itemconfig(self.status_item, text="Đang kiểm tra bản cập nhật launcher…", fill="#FBBF24")
+        self.canvas.itemconfig(self.status_item, text=tr("Đang kiểm tra bản cập nhật launcher…"), fill="#FBBF24")
 
         def finish_check(update, error):
             self.launcher_update_active = False
             self.refresh_all_status()
             if error:
-                messagebox.showerror("Không thể cập nhật launcher", connection_error(error))
+                messagebox.showerror(tr("Không thể cập nhật launcher"), connection_error(error))
             elif update is None:
-                messagebox.showinfo("Cập nhật Launcher", "Launcher đã ở phiên bản mới nhất.")
-            elif messagebox.askyesno("Cập nhật Launcher", f"Tải launcher {update[0]} và mở lại sau khi cập nhật?"):
+                messagebox.showinfo(tr("Cập nhật Launcher"), tr("Launcher đã ở phiên bản mới nhất."))
+            elif messagebox.askyesno(tr("Cập nhật Launcher"), tr("Tải launcher {} và mở lại sau khi cập nhật?", update[0])):
                 self.download_launcher_update(update)
 
         def worker():
@@ -1302,12 +1348,12 @@ class LauncherGUI:
         self.launcher_update_active = True
         cancelled = threading.Event()
         dialog = tk.Toplevel(self.root)
-        dialog.title(f"Đang tải launcher {update[0]}")
+        dialog.title(tr("Đang tải launcher {}", update[0]))
         dialog.transient(self.root)
         dialog.protocol("WM_DELETE_WINDOW", cancelled.set)
         bar = ttk.Progressbar(dialog, length=280, maximum=100)
         bar.pack(padx=22, pady=(20, 12))
-        ttk.Button(dialog, text="Hủy", command=cancelled.set).pack(pady=(0, 15))
+        ttk.Button(dialog, text=tr("Hủy"), command=cancelled.set).pack(pady=(0, 15))
         dialog.grab_set()
 
         def finish(candidate, error):
@@ -1323,12 +1369,12 @@ class LauncherGUI:
                     self.root.destroy()
                     return
             elif candidate and not cancelled.is_set():
-                error = RuntimeError("Lưu trong game và đóng giả lập trước khi cập nhật launcher.")
+                error = RuntimeError(tr("Lưu trong game và đóng giả lập trước khi cập nhật launcher."))
             if candidate:
                 candidate.unlink(missing_ok=True)
                 candidate.parent.rmdir()
             if error and not cancelled.is_set():
-                messagebox.showerror("Không thể cập nhật launcher", connection_error(error))
+                messagebox.showerror(tr("Không thể cập nhật launcher"), connection_error(error))
 
         def progress(percent):
             self.root.after(0, bar.config, {"value": percent})
@@ -1347,12 +1393,12 @@ class LauncherGUI:
         self.close_overlay()
         if self.is_game_running():
             messagebox.showwarning(
-                "Trò chơi đang chạy",
-                "Trò chơi đang mở!\n\nVui lòng lưu game (In-game Save) và đóng cửa sổ giả lập trước khi tải ROM để bảo toàn dữ liệu save."
+                tr("Trò chơi đang chạy"),
+                tr("Trò chơi đang mở!\n\nVui lòng lưu game (In-game Save) và đóng cửa sổ giả lập trước khi tải ROM để bảo toàn dữ liệu save.")
             )
             return
 
-        self.canvas.itemconfig(self.status_item, text="Đang lấy thông tin bản mới nhất từ server...", fill="#FBBF24")
+        self.canvas.itemconfig(self.status_item, text=tr("Đang lấy thông tin bản mới nhất từ server..."), fill="#FBBF24")
         self.root.update()
 
         try:
@@ -1373,13 +1419,13 @@ class LauncherGUI:
                     break
 
             if not nds_asset:
-                raise Exception("Không tìm thấy file ROM (.nds) trong bản phát hành trên máy chủ.")
+                raise Exception(tr("Không tìm thấy file ROM (.nds) trong bản phát hành trên máy chủ."))
 
             self.start_unified_download(
                 nds_asset, remote_v, remote_data["assets"]
             )
         except Exception as e:
-            messagebox.showerror("Lỗi kết nối", f"Không thể lấy thông tin tải từ máy chủ:\n{connection_error(e)}")
+            messagebox.showerror(tr("Lỗi kết nối"), tr("Không thể lấy thông tin tải từ máy chủ:\n{}", connection_error(e)))
             self.refresh_all_status()
 
     def start_unified_download(self, nds_asset, remote_version, assets):
@@ -1387,8 +1433,8 @@ class LauncherGUI:
             return
         if self.is_game_running():
             messagebox.showwarning(
-                "Trò chơi đang chạy",
-                "Trò chơi đang mở!\n\nVui lòng lưu game và đóng cửa sổ giả lập trước khi tiếp tục."
+                tr("Trò chơi đang chạy"),
+                tr("Trò chơi đang mở!\n\nVui lòng lưu game và đóng cửa sổ giả lập trước khi tiếp tục.")
             )
             return
 
@@ -1406,8 +1452,8 @@ class LauncherGUI:
         c_draw = ImageDraw.Draw(card_img)
         c_draw.rounded_rectangle([(0, 0), (MW - 1, MH - 1)], radius=16, fill=(11, 15, 25, 250), outline=(30, 41, 59, 255), width=2)
 
-        c_draw.text((MW // 2, 36), f"ĐANG TẢI ROM {remote_version}...", font=get_custom_font(20, bold=True), fill=(56, 189, 248, 255), anchor="mm")
-        c_draw.text((MW // 2, 64), "Nguồn: Máy chủ cập nhật (Tốc độ cao)", font=get_custom_font(12, bold=False), fill=(148, 163, 184, 255), anchor="mm")
+        c_draw.text((MW // 2, 36), tr("ĐANG TẢI ROM {}...", remote_version), font=get_custom_font(20, bold=True), fill=(56, 189, 248, 255), anchor="mm")
+        c_draw.text((MW // 2, 64), tr("Nguồn: Máy chủ cập nhật (Tốc độ cao)"), font=get_custom_font(12, bold=False), fill=(148, 163, 184, 255), anchor="mm")
 
         self.dl_card_photo = ImageTk.PhotoImage(card_img)
         self.canvas.create_image(x1, y1, anchor="nw", image=self.dl_card_photo, tags="modal_layer")
@@ -1423,19 +1469,19 @@ class LauncherGUI:
 
         self.item_dl_stats = self.canvas.create_text(
             x1 + MW // 2, y1 + 130,
-            text="Đang kết nối đến máy chủ cập nhật...",
+            text=tr("Đang kết nối đến máy chủ cập nhật..."),
             font=("Segoe UI", 9), fill="#CBD5E1", anchor="center", tags="modal_layer"
         )
 
-        img_cancel_n = self.make_pill_texture(140, 36, (239, 68, 68, 200), None, 0, "HỦY BỎ", (255, 255, 255, 255), bold=True, font_size=12)
-        img_cancel_h = self.make_pill_texture(140, 36, (220, 38, 38, 255), None, 0, "HỦY BỎ", (255, 255, 255, 255), bold=True, font_size=12)
+        img_cancel_n = self.make_pill_texture(140, 36, (239, 68, 68, 200), None, 0, tr("HỦY BỎ"), (255, 255, 255, 255), bold=True, font_size=12)
+        img_cancel_h = self.make_pill_texture(140, 36, (220, 38, 38, 255), None, 0, tr("HỦY BỎ"), (255, 255, 255, 255), bold=True, font_size=12)
         it_cancel = self.canvas.create_image(x1 + (MW - 140) // 2, y1 + 165, anchor="nw", image=img_cancel_n, tags="modal_layer")
         self.canvas.tag_bind(it_cancel, "<Enter>", lambda e: (self.canvas.config(cursor="hand2"), self.canvas.itemconfig(it_cancel, image=img_cancel_h)))
         self.canvas.tag_bind(it_cancel, "<Leave>", lambda e: (self.canvas.config(cursor=""), self.canvas.itemconfig(it_cancel, image=img_cancel_n)))
 
         def do_cancel():
             self.dl_cancelled = True
-            self.canvas.itemconfig(self.item_dl_stats, text="Đang hủy…")
+            self.canvas.itemconfig(self.item_dl_stats, text=tr("Đang hủy…"))
 
         self.canvas.tag_bind(it_cancel, "<Button-1>", lambda e: do_cancel())
         self._dl_refs = [img_cancel_n, img_cancel_h, self.dl_card_photo]
@@ -1483,7 +1529,7 @@ class LauncherGUI:
                                         self.canvas.coords(self.item_pb_fill, pb_x1, pb_y1, pb_x1 + w, pb_y1 + pb_h)
                                         self.canvas.itemconfig(
                                             self.item_dl_stats,
-                                            text=f"Đã tải: {d / (1024*1024):.1f} MB / {t / (1024*1024):.1f} MB ({p:.1f}%)   •   {s:.2f} MB/s"
+                                            text=tr("Đã tải: {} MB / {} MB ({}%)   •   {} MB/s", format(d / (1024 * 1024), '.1f'), format(t / (1024 * 1024), '.1f'), format(p, '.1f'), format(s, '.2f'))
                                         )
                                 self.root.after(0, update_progress)
 
@@ -1520,8 +1566,8 @@ class LauncherGUI:
                 def on_done():
                     self.close_overlay()
                     messagebox.showinfo(
-                        "Thành công",
-                        f"Đã cập nhật lên {remote_version} thành công!\nĐã kiểm tra ROM mới.\nBạn có thể bấm [VÀO GAME] ngay."
+                        tr("Thành công"),
+                        tr("Đã cập nhật lên {} thành công!\nĐã kiểm tra ROM mới.\nBạn có thể bấm [VÀO GAME] ngay.", remote_version)
                     )
                     self.refresh_all_status()
 
@@ -1535,7 +1581,7 @@ class LauncherGUI:
                     if os.path.exists(temp_path):
                         try: os.remove(temp_path)
                         except Exception: pass
-                    messagebox.showerror("Lỗi tải ROM", f"Không thể tải file ROM từ máy chủ:\n{err}")
+                    messagebox.showerror(tr("Lỗi tải ROM"), tr("Không thể tải file ROM từ máy chủ:\n{}", err))
                     self.refresh_all_status()
 
                 self.root.after(0, on_err)
@@ -1554,12 +1600,12 @@ class LauncherGUI:
 
         if self.is_game_running():
             messagebox.showwarning(
-                "Trò chơi đang chạy",
-                "Trò chơi đang mở!\n\nVui lòng lưu game (In-game Save) và đóng cửa sổ giả lập trước khi tiến hành cập nhật để tránh mất dữ liệu save."
+                tr("Trò chơi đang chạy"),
+                tr("Trò chơi đang mở!\n\nVui lòng lưu game (In-game Save) và đóng cửa sổ giả lập trước khi tiến hành cập nhật để tránh mất dữ liệu save.")
             )
             return
 
-        self.canvas.itemconfig(self.status_item, text="Đang kiểm tra bản cập nhật từ máy chủ...", fill="#FBBF24")
+        self.canvas.itemconfig(self.status_item, text=tr("Đang kiểm tra bản cập nhật từ máy chủ..."), fill="#FBBF24")
         self.root.update()
 
         try:
@@ -1570,7 +1616,7 @@ class LauncherGUI:
             with open_https(req, timeout=8) as resp:
                 remote_data = json.loads(resp.read().decode("utf-8"))
         except Exception as e:
-            messagebox.showerror("Lỗi kết nối", f"Không thể kết nối đến máy chủ cập nhật:\n{connection_error(e)}")
+            messagebox.showerror(tr("Lỗi kết nối"), tr("Không thể kết nối đến máy chủ cập nhật:\n{}", connection_error(e)))
             self.refresh_all_status()
             return
 
@@ -1585,26 +1631,21 @@ class LauncherGUI:
                 break
 
         if not nds_asset:
-            messagebox.showerror("Lỗi bản phát hành", f"Không tìm thấy file ROM (.nds) trong bản phát hành {remote_v} trên máy chủ.")
+            messagebox.showerror(tr("Lỗi bản phát hành"), tr("Không tìm thấy file ROM (.nds) trong bản phát hành {} trên máy chủ.", remote_v))
             self.refresh_all_status()
             return
 
         if current_v == remote_v and current_rom_path and os.path.exists(current_rom_path):
-            messagebox.showinfo("Bản mới nhất", f"Bạn đang chơi phiên bản mới nhất ({current_v})!\nKhông có bản cập nhật mới.")
+            messagebox.showinfo(tr("Bản mới nhất"), tr("Bạn đang chơi phiên bản mới nhất ({})!\nKhông có bản cập nhật mới.", current_v))
             self.refresh_all_status()
             return
 
         body = remote_data.get("body", "")
-        if "### Tiếng Việt" in body:
-            changelog = body.split("### English")[0].replace("### Tiếng Việt", "").strip()
-        else:
-            changelog = body.strip()
-        if not changelog:
-            changelog = "Cập nhật tính năng và sửa lỗi."
+        changelog = release_notes(body)
 
         ans = messagebox.askyesno(
-            "Bản cập nhật mới!",
-            f"Phiên bản hiện tại: {current_v or 'Chưa có'}\nPhiên bản mới: {remote_v}\n\nNội dung cập nhật:\n{changelog}\n\nNâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)"
+            tr("Bản cập nhật mới!"),
+            tr("Phiên bản hiện tại: {}\nPhiên bản mới: {}\n\nNội dung cập nhật:\n{}\n\nNâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)", current_v or tr("Chưa có"), remote_v, changelog)
         )
         if not ans:
             self.refresh_all_status()
@@ -1648,16 +1689,11 @@ class LauncherGUI:
                             return
 
                         body = remote_data.get("body", "")
-                        if "### Tiếng Việt" in body:
-                            changelog = body.split("### English")[0].replace("### Tiếng Việt", "").strip()
-                        else:
-                            changelog = body.strip()
-                        if not changelog:
-                            changelog = "Cập nhật tính năng và sửa lỗi."
+                        changelog = release_notes(body)
 
                         ans = messagebox.askyesno(
-                            "Phát hiện bản cập nhật mới!",
-                            f"Đã có phiên bản mới: {remote_v}\n(Phiên bản hiện tại của bạn: {current_v})\n\nNội dung cập nhật:\n{changelog}\n\nBạn có muốn nâng cấp ngay bây giờ không? (Tiến trình save được tự động chuyển sang bản mới 100%)"
+                            tr("Phát hiện bản cập nhật mới!"),
+                            tr("Đã có phiên bản mới: {}\n(Phiên bản hiện tại của bạn: {})\n\nNội dung cập nhật:\n{}\n\nBạn có muốn nâng cấp ngay bây giờ không? (Tiến trình save được tự động chuyển sang bản mới 100%)", remote_v, current_v, changelog)
                         )
                         if ans:
                             self.start_unified_download(

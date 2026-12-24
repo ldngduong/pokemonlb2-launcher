@@ -23,6 +23,8 @@ import webbrowser
 
 import certifi
 
+from launcher_language import tr
+
 
 ORIGIN = 'https://save.duongle.dev'
 SIZE = 512 * 1024
@@ -34,10 +36,10 @@ class CloudError(OSError):
     def __init__(self, status, code):
         self.status = status
         text = {
-            'oauth_unconfigured': 'Máy chủ đang chờ cấu hình Google.',
-            'sign_in_required': 'Phiên đã hết hạn. Hãy đăng nhập lại bằng Google.',
-            'save_has_changed': 'Tiến trình cloud vừa thay đổi. Hãy kiểm tra và chọn lại save.',
-        }.get(code, f'Cloud save tạm thời không khả dụng (HTTP {status}).')
+            'oauth_unconfigured': tr("Máy chủ đang chờ cấu hình Google."),
+            'sign_in_required': tr("Phiên đã hết hạn. Hãy đăng nhập lại bằng Google."),
+            'save_has_changed': tr("Tiến trình cloud vừa thay đổi. Hãy kiểm tra và chọn lại save."),
+        }.get(code, tr("Cloud save tạm thời không khả dụng (HTTP {}).", status))
         super().__init__(text)
 
 
@@ -59,12 +61,12 @@ def valid_save(data):
 
 def game_save(rom):
     if not rom:
-        raise OSError('Hãy tải ROM trước khi phục hồi hoặc tải save.')
+        raise OSError(tr("Hãy tải ROM trước khi phục hồi hoặc tải save."))
     rom = Path(rom)
     with rom.open('rb') as file:
         header = file.read(16)
     if header[:12].rstrip(b'\0 ') != b'LEGEND B2' or not header[12:].startswith(b'IRE'):
-        raise OSError('Cloud save chỉ dùng với ROM Pokémon Legend Black 2.')
+        raise OSError(tr("Cloud save chỉ dùng với ROM Pokémon Legend Black 2."))
     return rom.with_suffix('.sav')
 
 
@@ -79,9 +81,9 @@ def snapshot(path, require_valid=True):
     named = path.stat()
     if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino) or (
             after.st_size, after.st_mtime_ns, after.st_ino) != (named.st_size, named.st_mtime_ns, named.st_ino):
-        raise OSError('Save đang được ghi. Hãy thử lại sau khi game lưu xong.')
+        raise OSError(tr("Save đang được ghi. Hãy thử lại sau khi game lưu xong."))
     if len(data) > maximum or (require_valid and not valid_save(data)):
-        raise OSError('Tệp chưa phải save hợp lệ của Pokémon Black 2.')
+        raise OSError(tr("Tệp chưa phải save hợp lệ của Pokémon Black 2."))
     return data
 
 
@@ -230,19 +232,19 @@ class WindowsCloudSave:
             address = response['authorizationUrl']
             url = urlsplit(address)
             if url.scheme != 'https' or url.netloc != 'accounts.google.com':
-                raise OSError('Địa chỉ đăng nhập Google không hợp lệ.')
+                raise OSError(tr("Địa chỉ đăng nhập Google không hợp lệ."))
             server.claim = None
             if not webbrowser.open(address):
-                raise OSError('Không mở được trình duyệt để đăng nhập Google.')
+                raise OSError(tr("Không mở được trình duyệt để đăng nhập Google."))
             until = time.monotonic() + min(response['expiresIn'], 600)
             while server.claim is None and time.monotonic() < until:
                 server.handle_request()
             if not server.claim:
-                raise OSError('Chưa hoàn thành đăng nhập Google. Hãy thử lại.')
+                raise OSError(tr("Chưa hoàn thành đăng nhập Google. Hãy thử lại."))
             account = json.loads(self._request('POST', '/v1/oauth/claim', data={
                 'claim': server.claim, 'proof': response['proof']})[1])
             if not DIGEST.fullmatch(account['account']):
-                raise OSError('Tài khoản cloud không hợp lệ.')
+                raise OSError(tr("Tài khoản cloud không hợp lệ."))
         with self.db() as db:
             db.execute('INSERT OR REPLACE INTO auth VALUES (1, ?)', (dpapi(json.dumps(account).encode(), True),))
             db.execute("UPDATE saves SET status='' WHERE account=? AND status='expired'", (account['account'],))
@@ -270,12 +272,12 @@ class WindowsCloudSave:
         with self.db() as db:
             state = self._state(db, account['account'])
         if not state:
-            return 'Sẵn sàng tự đồng bộ khi bạn lưu trong game.'
+            return tr("Sẵn sàng tự đồng bộ khi bạn lưu trong game.")
         return {
-            'expired': 'Phiên hết hạn. Hãy đăng nhập lại.',
-            'conflict': 'Có hai tiến trình khác nhau. Hãy chọn bản muốn giữ.',
-            'invalid': 'Save chờ đồng bộ không hợp lệ. Save trong máy vẫn còn.',
-        }.get(state['status']) or ('Có save đang chờ đồng bộ.' if state['pending'] else 'Save đã đồng bộ.')
+            'expired': tr("Phiên hết hạn. Hãy đăng nhập lại."),
+            'conflict': tr("Có hai tiến trình khác nhau. Hãy chọn bản muốn giữ."),
+            'invalid': tr("Save chờ đồng bộ không hợp lệ. Save trong máy vẫn còn."),
+        }.get(state['status']) or (tr("Có save đang chờ đồng bộ.") if state['pending'] else tr("Save đã đồng bộ."))
 
     def track(self, path, pid, baseline, account):
         generation = secrets.token_hex(16)
@@ -339,7 +341,7 @@ class WindowsCloudSave:
     def _upload(self, account, data, base):
         result = json.loads(self._request('PUT', '/v1/save', account['token'], data, base)[1])
         if not REVISION.fullmatch(result['revision']) or sha256(data).hexdigest() != result['digest']:
-            raise OSError('Phản hồi đồng bộ save không hợp lệ.')
+            raise OSError(tr("Phản hồi đồng bộ save không hợp lệ."))
         return result['revision']
 
     def push(self):
@@ -366,7 +368,7 @@ class WindowsCloudSave:
     def latest(self):
         account = self.account()
         if not account:
-            raise OSError('Chưa kết nối tài khoản Google.')
+            raise OSError(tr("Chưa kết nối tài khoản Google."))
         try:
             headers, data = self._request('GET', '/v1/save', account['token'])
         except CloudError as failure:
@@ -375,7 +377,7 @@ class WindowsCloudSave:
             raise
         revision = headers.get('ETag', '').strip('"')
         if not REVISION.fullmatch(revision) or not valid_save(data) or sha256(data).hexdigest() != headers.get('X-Save-SHA256'):
-            raise OSError('Mã kiểm tra save cloud không khớp.')
+            raise OSError(tr("Mã kiểm tra save cloud không khớp."))
         return revision, data
 
     def choose(self, account_id, path, local, remote, backup_dir, restore):
@@ -383,11 +385,11 @@ class WindowsCloudSave:
             db.execute('BEGIN IMMEDIATE')
             account = self._account(db)
             if not account or account['account'] != account_id or snapshot(path, require_valid=not restore) != local:
-                raise OSError('Tài khoản hoặc save trong máy vừa thay đổi. Hãy kiểm tra lại.')
+                raise OSError(tr("Tài khoản hoặc save trong máy vừa thay đổi. Hãy kiểm tra lại."))
             if restore:
                 current = self.latest()
                 if current is None or remote is None or current[0] != remote[0]:
-                    raise OSError('Cloud vừa thay đổi. Hãy kiểm tra lại save.')
+                    raise OSError(tr("Cloud vừa thay đổi. Hãy kiểm tra lại save."))
                 revision, data = current
                 if local is not None and local != data:
                     backup = Path(backup_dir) / f'before-cloud-{sha256(local).hexdigest()[:16]}.sav'
@@ -396,7 +398,7 @@ class WindowsCloudSave:
                 write_save(path, data)
             else:
                 if local is None:
-                    raise OSError('Máy này chưa có tệp save hợp lệ.')
+                    raise OSError(tr("Máy này chưa có tệp save hợp lệ."))
                 data = local
                 revision = self._upload(account, data, remote[0] if remote else '0')
             self._record(db, account, revision, data)

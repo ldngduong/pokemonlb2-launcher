@@ -38,13 +38,13 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 result.onSuccess { update ->
                     if (update == null) {
-                        AlertDialog.Builder(activity).setMessage("Launcher đã ở phiên bản mới nhất.")
+                        AlertDialog.Builder(activity).setMessage(tr("Launcher đã ở phiên bản mới nhất."))
                             .setPositiveButton("OK", null).show()
                     } else {
                         AlertDialog.Builder(activity).setTitle("Launcher ${update.version}")
-                            .setMessage("Tải bản cập nhật và mở trình cài đặt Android. ROM và save vẫn dùng được sau khi cập nhật.")
-                            .setNegativeButton("Để sau", null)
-                            .setPositiveButton("Cập nhật") { _, _ -> download(update) }.show()
+                            .setMessage(tr("Tải bản cập nhật và mở trình cài đặt Android. ROM và save vẫn dùng được sau khi cập nhật."))
+                            .setNegativeButton(tr("Để sau"), null)
+                            .setPositiveButton(tr("Cập nhật")) { _, _ -> download(update) }.show()
                     }
                 }.onFailure { showError(it) }
             }
@@ -56,7 +56,7 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
             "https://api.github.com/repos/ldngduong/pokemonlb2-launcher/releases/latest", 10000
         )
         try {
-            check(connection.responseCode == 200) { "GitHub trả về HTTP ${connection.responseCode}." }
+            check(connection.responseCode == 200) { tr("GitHub trả về HTTP {}.", connection.responseCode) }
             val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
             val installed = activity.packageManager.getPackageInfo(activity.packageName, 0)
             val tag = release.getString("tag_name").removePrefix("v")
@@ -78,7 +78,7 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
 
     private fun isNewer(remote: String, current: String): Boolean {
         fun parts(value: String): List<Int> {
-            require(value.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))) { "Phiên bản launcher không hợp lệ." }
+            require(value.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))) { tr("Phiên bản launcher không hợp lệ.") }
             return value.split('.').map(String::toInt)
         }
         return parts(remote).zip(parts(current)).firstOrNull { (a, b) -> a != b }
@@ -89,9 +89,9 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
         if (!inProgress.compareAndSet(false, true)) return
         val cancelled = AtomicBoolean()
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal)
-        val dialog = AlertDialog.Builder(activity).setTitle("Đang tải launcher ${update.version}")
+        val dialog = AlertDialog.Builder(activity).setTitle(tr("Đang tải launcher {}", update.version))
             .setView(bar).setCancelable(false)
-            .setNegativeButton("Hủy") { _, _ -> cancelled.set(true) }.show()
+            .setNegativeButton(tr("Hủy")) { _, _ -> cancelled.set(true) }.show()
         thread(name = "launcher-update-download") {
             val part = File(directory, "launcher-part.apk")
             val result = runCatching {
@@ -101,10 +101,10 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
                 }
                 if (cancelled.get()) return@runCatching
                 check(part.length() == update.size && sha256(part).equals(update.sha256, ignoreCase = true)) {
-                    "Tệp tải về không khớp mã kiểm tra."
+                    tr("Tệp tải về không khớp mã kiểm tra.")
                 }
                 verifyPackage(part)
-                check(part.renameTo(apk)) { "Không thể lưu gói cài đặt." }
+                check(part.renameTo(apk)) { tr("Không thể lưu gói cài đặt.") }
             }
             part.delete()
             activity.runOnUiThread {
@@ -138,24 +138,24 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
             else PackageManager.GET_SIGNATURES
         val installed = pm.getPackageInfo(activity.packageName, flags)
-        val target = checkNotNull(pm.getPackageArchiveInfo(file.path, flags)) { "APK không hợp lệ." }
+        val target = checkNotNull(pm.getPackageArchiveInfo(file.path, flags)) { tr("APK không hợp lệ.") }
         fun signers(info: PackageInfo) = (
             if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else info.signatures
         )?.toSet().orEmpty()
         val trusted = signers(installed)
         check(target.packageName == activity.packageName && trusted.isNotEmpty() && signers(target) == trusted &&
             PackageInfoCompat.getLongVersionCode(target) > PackageInfoCompat.getLongVersionCode(installed)) {
-            "APK không cùng chữ ký hoặc phiên bản không mới hơn bản đã cài."
+            tr("APK không cùng chữ ký hoặc phiên bản không mới hơn bản đã cài.")
         }
     }
 
     private fun install() {
         verifyPackage(apk)
         if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
-            AlertDialog.Builder(activity).setTitle("Cho phép cài bản cập nhật")
-                .setMessage("Android yêu cầu cho phép launcher mở trình cài đặt ứng dụng.")
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Mở cài đặt") { _, _ ->
+            AlertDialog.Builder(activity).setTitle(tr("Cho phép cài bản cập nhật"))
+                .setMessage(tr("Android yêu cầu cho phép launcher mở trình cài đặt ứng dụng."))
+                .setNegativeButton(tr("Hủy"), null)
+                .setPositiveButton(tr("Mở cài đặt")) { _, _ ->
                     permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:${activity.packageName}")))
                 }.show()
@@ -170,8 +170,8 @@ internal class LauncherUpdates(private val activity: LegendLauncherActivity) {
 
     private fun showError(error: Throwable) {
         if (!activity.isFinishing && !activity.isDestroyed) {
-            AlertDialog.Builder(activity).setTitle("Không thể cập nhật launcher")
-                .setMessage(error.message ?: "Vui lòng thử lại.").setPositiveButton("OK", null).show()
+            AlertDialog.Builder(activity).setTitle(tr("Không thể cập nhật launcher"))
+                .setMessage(error.message ?: tr("Vui lòng thử lại.")).setPositiveButton("OK", null).show()
         }
     }
 }

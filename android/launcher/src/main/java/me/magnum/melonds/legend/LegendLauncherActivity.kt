@@ -85,9 +85,9 @@ class LegendLauncherActivity : AppCompatActivity() {
     private val dlCancelled = AtomicBoolean(false)
     private var isOverlayOpen = false
     @Volatile private var isDownloadActive = false
-    private var lastDlTitle = "ĐANG TẢI ROM..."
+    private var lastDlTitle = tr("ĐANG TẢI ROM...")
     private var lastDlProgress = 0
-    private var lastDlStats = "Đang kết nối đến máy chủ cập nhật..."
+    private var lastDlStats = tr("Đang kết nối đến máy chủ cập nhật...")
     private var hasCheckedStartupUpdate = false
     private var currentVersion = ""
     private var currentRomFileName = ""
@@ -206,6 +206,11 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        showLayout()
+    }
+
+    /** Builds the screen again after a rotation or a language change. */
+    private fun showLayout() {
         val downloadWasActive = isDownloadActive
         setContentView(R.layout.activity_legend_launcher)
         bindViews()
@@ -220,7 +225,7 @@ class LegendLauncherActivity : AppCompatActivity() {
             tvDlStats.text = lastDlStats
             btnDlCancel.setOnClickListener {
                 dlCancelled.set(true)
-                tvDlStats.text = "Đang hủy…"
+                tvDlStats.text = tr("Đang hủy…")
             }
             openModalCard(cardDownload)
         } else {
@@ -229,6 +234,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        Language.apply(findViewById(R.id.rootContainer))
         btnPlay = findViewById(R.id.btnPlay)
         btnUpdate = findViewById(R.id.btnUpdate)
         btnSettings = findViewById(R.id.btnSettings)
@@ -269,6 +275,8 @@ class LegendLauncherActivity : AppCompatActivity() {
     private fun applyWindowInsets() {
         val root = findViewById<View>(R.id.rootContainer)
         val bottomForeground = findViewById<View>(R.id.bottomForeground)
+        val languageBar = findViewById<View>(R.id.languageBar)
+        val barPadding = languageBar.paddingTop
         val left = bottomForeground.paddingLeft
         val top = bottomForeground.paddingTop
         val right = bottomForeground.paddingRight
@@ -283,6 +291,9 @@ class LegendLauncherActivity : AppCompatActivity() {
                 top,
                 right + safe.right,
                 bottom + safe.bottom
+            )
+            languageBar.setPadding(
+                barPadding + safe.left, barPadding + safe.top, barPadding + safe.right, barPadding
             )
             modalBackdrop.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             insets
@@ -309,8 +320,8 @@ class LegendLauncherActivity : AppCompatActivity() {
         btnUpdate.setOnClickListener {
             if (!isDownloadActive) {
                 androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("Cập nhật")
-                    .setItems(arrayOf("ROM", "Launcher", "Tải lại ROM")) { _, which ->
+                    .setTitle(tr("Cập nhật"))
+                    .setItems(arrayOf("ROM", "Launcher", tr("Tải lại ROM"))) { _, which ->
                         when (which) {
                             0 -> checkAndUpdate()
                             1 -> launcherUpdates.check()
@@ -340,6 +351,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnSettingsAccount).setOnClickListener { showCloudAccount() }
         findViewById<View>(R.id.btnSettingsSaveTab).setOnClickListener { selectSettingsTab(false) }
         findViewById<View>(R.id.btnSettingsSpeedTab).setOnClickListener { selectSettingsTab(true) }
+        setupLanguageBar()
         btnSetFfSpeed.setOnClickListener { showSpeedDropdownMenu(it) }
         refreshCoreControl()
         btnSetCore.setOnClickListener {
@@ -520,16 +532,16 @@ class LegendLauncherActivity : AppCompatActivity() {
         loadLocalVersion()
         val (romFile, ver) = getCurrentRomInfo()
         detectAndSyncSave(romFile)
-        tvRomVersion.text = "Phiên bản ROM: ${ver.ifEmpty { "Chưa có ROM" }}"
+        tvRomVersion.text = tr("Phiên bản ROM: {}", ver.ifEmpty { tr("Chưa có ROM") })
         refreshSaveStatus()
     }
 
     private fun refreshSaveStatus() {
         val conflict = runCatching { cloud.hasConflict() }.getOrDefault(false)
         tvSaveStatus.text = when {
-            conflict -> "Save: Cloud có tiến trình khác · Chạm để xử lý"
-            currentSaveInfo != null -> "Save: Sẵn sàng"
-            else -> "Save: Chưa có"
+            conflict -> tr("Save: Cloud có tiến trình khác · Chạm để xử lý")
+            currentSaveInfo != null -> tr("Save: Sẵn sàng")
+            else -> tr("Save: Chưa có")
         }
         tvSaveStatus.setOnClickListener(
             if (conflict) View.OnClickListener { afterDrasticSave { showCloudSave() } } else null
@@ -563,9 +575,9 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private fun showSettingsOverlay() {
         val account = cloud.account()
-        val name = account?.name?.ifBlank { account.email.substringBefore('@') } ?: "Chưa đăng nhập"
+        val name = account?.name?.ifBlank { account.email.substringBefore('@') } ?: tr("Chưa đăng nhập")
         findViewById<TextView>(R.id.tvSettingsAccountName).text = name
-        findViewById<TextView>(R.id.tvSettingsAccountEmail).text = account?.email ?: "Đăng nhập bằng Google"
+        findViewById<TextView>(R.id.tvSettingsAccountEmail).text = account?.email ?: tr("Đăng nhập bằng Google")
         findViewById<TextView>(R.id.tvSettingsAccountInitial).text = if (account == null) "G" else name.take(1).uppercase()
         selectSettingsTab(settingsOnSpeed)
         refreshSpeedControls()
@@ -592,7 +604,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         refreshCoreControl()
         btnSetFfSpeed.text = SpeedSettings.getSpeedDisplayLabel(this)
         val autoOn = SpeedSettings.isAutoFastForwardEnabled(this)
-        btnSetAutoFf.text = if (autoOn) "BẬT" else "TẮT"
+        btnSetAutoFf.text = if (autoOn) tr("BẬT") else tr("TẮT")
         btnSetAutoFf.setBackgroundResource(
             if (autoOn) R.drawable.bg_pill_white else R.drawable.bg_pill_muted
         )
@@ -602,7 +614,22 @@ class LegendLauncherActivity : AppCompatActivity() {
     }
 
     private fun refreshCoreControl() {
-        btnSetCore.text = if (useMelonCore()) "Lõi · melonDS" else "Lõi · DraStic"
+        btnSetCore.text = if (useMelonCore()) tr("Lõi · melonDS") else tr("Lõi · DraStic")
+    }
+
+    private fun setupLanguageBar() {
+        val buttons = mapOf("vi" to R.id.btnLanguageVi, "en" to R.id.btnLanguageEn, "es" to R.id.btnLanguageEs)
+        for ((code, id) in buttons) {
+            val button = findViewById<Button>(id)
+            if (code == Translation.language) {
+                button.setBackgroundResource(R.drawable.bg_pill_white)
+                button.setTextColor(Color.BLACK)
+            }
+            button.setOnClickListener {
+                Language.choose(this, code)
+                showLayout()
+            }
+        }
     }
 
     private fun showSpeedDropdownMenu(anchor: View) {
@@ -626,7 +653,7 @@ class LegendLauncherActivity : AppCompatActivity() {
         title: String,
         body: String,
         primaryText: String,
-        secondaryText: String? = "ĐÓNG",
+        secondaryText: String? = tr("ĐÓNG"),
 
         onPrimary: (() -> Unit)? = null
     ) {
@@ -687,7 +714,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     private fun <T> runCloudWork(work: () -> T, success: (T) -> Unit) {
         runDrasticWork({ runCatching(work) }) { result ->
             result.onSuccess(success).onFailure { failure ->
-                cloudMessage(failure.message ?: "Không thể kết nối cloud save. Hãy thử lại.")
+                cloudMessage(failure.message ?: tr("Không thể kết nối cloud save. Hãy thử lại."))
             }
         }
     }
@@ -697,29 +724,29 @@ class LegendLauncherActivity : AppCompatActivity() {
         if (uri.scheme != packageName || uri.host != "cloud" || uri.path != "/finish") return
         intent.data = null
         if (uri.getQueryParameter("error") != null) {
-            cloudMessage("Chưa hoàn thành đăng nhập Google. Bạn có thể thử lại từ Cài đặt.")
+            cloudMessage(tr("Chưa hoàn thành đăng nhập Google. Bạn có thể thử lại từ Cài đặt."))
             return
         }
         runCloudWork({ cloud.completeSignIn(uri) }) { showSettingsOverlay() }
     }
 
     private fun cloudMessage(message: String) {
-        showDarkDialog("ĐỒNG BỘ TIẾN TRÌNH", message, "ĐÓNG", null) {}
+        showDarkDialog(tr("ĐỒNG BỘ TIẾN TRÌNH"), message, tr("ĐÓNG"), null) {}
     }
 
     private fun showCloudSave() {
         if (isDownloadActive || drasticBusy.get()) return
         if (cloud.account() == null) {
-            showDarkDialog("ĐỒNG BỘ TIẾN TRÌNH", "Bấm thẻ tài khoản trong Cài đặt để đăng nhập.",
-                "VỀ CÀI ĐẶT", null) { showSettingsOverlay() }
+            showDarkDialog(tr("ĐỒNG BỘ TIẾN TRÌNH"), tr("Bấm thẻ tài khoản trong Cài đặt để đăng nhập."),
+                tr("VỀ CÀI ĐẶT"), null) { showSettingsOverlay() }
             return
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Đồng bộ tiến trình")
-            .setItems(arrayOf("Đẩy save lên Cloud", "Kéo save từ Cloud về")) { _, which ->
+            .setTitle(tr("Đồng bộ tiến trình"))
+            .setItems(arrayOf(tr("Đẩy save lên Cloud"), tr("Kéo save từ Cloud về"))) { _, which ->
                 showCloudVersions(restore = which == 1)
             }
-            .setNegativeButton("Hủy", null).show()
+            .setNegativeButton(tr("Hủy"), null).show()
     }
 
     private fun showCloudAccount() {
@@ -732,12 +759,12 @@ class LegendLauncherActivity : AppCompatActivity() {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(account.email)
             .setMessage(cloud.describe(account))
-            .setPositiveButton("Đóng", null)
-            .setNeutralButton("Đăng nhập lại") { _, _ -> beginCloudSignIn() }
-            .setNegativeButton("Đăng xuất") { _, _ ->
+            .setPositiveButton(tr("Đóng"), null)
+            .setNeutralButton(tr("Đăng nhập lại")) { _, _ -> beginCloudSignIn() }
+            .setNegativeButton(tr("Đăng xuất")) { _, _ ->
                 runCloudWork({ cloud.signOut() }) { revoked ->
-                    cloudMessage(if (revoked) "Đã đăng xuất. Save trong máy vẫn còn."
-                    else "Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên.")
+                    cloudMessage(if (revoked) tr("Đã đăng xuất. Save trong máy vẫn còn.")
+                    else tr("Đã đăng xuất trên máy này. Server chưa nhận được yêu cầu thu hồi phiên."))
                 }
             }.show()
     }
@@ -745,49 +772,49 @@ class LegendLauncherActivity : AppCompatActivity() {
     private fun beginCloudSignIn() {
         runCloudWork({ cloud.signInUrl() }) { address ->
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, address)) }
-                .onFailure { cloudMessage("Không tìm thấy trình duyệt để đăng nhập Google.") }
+                .onFailure { cloudMessage(tr("Không tìm thấy trình duyệt để đăng nhập Google.")) }
         }
     }
 
     private fun cloudCanonical(): File {
-        val rom = getCurrentRomInfo().first ?: throw java.io.IOException("Hãy tải ROM trước khi phục hồi hoặc tải save.")
-        if (!CloudSave.eligible(rom)) throw java.io.IOException("Cloud save chỉ dùng với ROM Pokémon Legend Black 2.")
+        val rom = getCurrentRomInfo().first ?: throw java.io.IOException(tr("Hãy tải ROM trước khi phục hồi hoặc tải save."))
+        if (!CloudSave.eligible(rom)) throw java.io.IOException(tr("Cloud save chỉ dùng với ROM Pokémon Legend Black 2."))
         return File(romDir, rom.nameWithoutExtension + ".sav")
     }
 
     private fun readCloudLocal(file: File, normalize: Boolean): ByteArray? {
         if (!file.isFile) return null
         if (normalize) return DraSticGameFiles.readSave(file.inputStream())
-        if (file.length() > 1024 * 1024) throw java.io.IOException("Tệp save trên máy có dung lượng bất thường.")
+        if (file.length() > 1024 * 1024) throw java.io.IOException(tr("Tệp save trên máy có dung lượng bất thường."))
         return file.readBytes()
     }
 
     private fun showCloudVersions(restore: Boolean) {
         val canonical = runCatching { cloudCanonical() }.getOrElse {
-            cloudMessage(it.message ?: "Không tìm thấy ROM.")
+            cloudMessage(it.message ?: tr("Không tìm thấy ROM."))
             return
         }
         runCloudWork({ readCloudLocal(canonical, normalize = !restore) to cloud.latest() }) { (local, remote) ->
             if (restore && remote == null) {
-                cloudMessage("Tài khoản này chưa có save trên Cloud.")
+                cloudMessage(tr("Tài khoản này chưa có save trên Cloud."))
                 return@runCloudWork
             }
             if (!restore && local == null) {
-                cloudMessage("Máy này chưa có save. Hãy lưu trong game trước.")
+                cloudMessage(tr("Máy này chưa có save. Hãy lưu trong game trước."))
                 return@runCloudWork
             }
-            val title = if (restore) "KÉO SAVE TỪ CLOUD VỀ" else "ĐẨY SAVE LÊN CLOUD"
-            val description = if (restore) "Save đang chơi trên máy được sao lưu trước khi thay."
-                else "Dùng tiến trình trên máy này làm bản Cloud mới nhất."
-            val action = if (restore) "KÉO SAVE VỀ" else "ĐẨY SAVE LÊN"
-            showDarkDialog(title, description, action, "HỦY") {
+            val title = if (restore) tr("KÉO SAVE TỪ CLOUD VỀ") else tr("ĐẨY SAVE LÊN CLOUD")
+            val description = if (restore) tr("Save đang chơi trên máy được sao lưu trước khi thay.")
+                else tr("Dùng tiến trình trên máy này làm bản Cloud mới nhất.")
+            val action = if (restore) tr("KÉO SAVE VỀ") else tr("ĐẨY SAVE LÊN")
+            showDarkDialog(title, description, action, tr("HỦY")) {
                 runCloudWork({
                     if (canonical != cloudCanonical() || drastic.hasPendingSave()) {
-                        throw java.io.IOException("ROM đã thay đổi. Hãy thử lại.")
+                        throw java.io.IOException(tr("ROM đã thay đổi. Hãy thử lại."))
                     }
                     val current = readCloudLocal(canonical, normalize = !restore)
                     val unchanged = if (local == null) current == null else current?.contentEquals(local) == true
-                    if (!unchanged) throw java.io.IOException("Save trên máy vừa thay đổi. Hãy kiểm tra lại.")
+                    if (!unchanged) throw java.io.IOException(tr("Save trên máy vừa thay đổi. Hãy kiểm tra lại."))
                     if (restore && remote != null) {
                         cloud.restore(remote.revision) { raw ->
                             if (current != null && !current.contentEquals(raw)) {
@@ -800,8 +827,8 @@ class LegendLauncherActivity : AppCompatActivity() {
                         cloud.keepLocal(current, remote?.revision ?: "0")
                     }
                 }) {
-                    cloudMessage(if (restore) "Đã kéo save về máy. Bạn có thể tiếp tục trong game."
-                        else "Đã đẩy save lên Cloud.")
+                    cloudMessage(if (restore) tr("Đã kéo save về máy. Bạn có thể tiếp tục trong game.")
+                        else tr("Đã đẩy save lên Cloud."))
                 }
             }
         }
@@ -818,8 +845,8 @@ class LegendLauncherActivity : AppCompatActivity() {
                 result.onSuccess(success).onFailure { error ->
                     showDarkDialog(
                         title = "DRASTIC",
-                        body = error.localizedMessage ?: "Không thể chuẩn bị phiên chơi.",
-                        primaryText = "ĐÓNG",
+                        body = error.localizedMessage ?: tr("Không thể chuẩn bị phiên chơi."),
+                        primaryText = tr("ĐÓNG"),
                         secondaryText = null
                     ) {}
                 }
@@ -842,13 +869,13 @@ class LegendLauncherActivity : AppCompatActivity() {
                     mainHandler.post {
                         if (isFinishing || isDestroyed || isOverlayOpen) return@post
                         showDarkDialog(
-                            title = "PHÁT HIỆN BẢN CẬP NHẬT MỚI!",
-                            body = "Đã có phiên bản mới: ${remote.version}\n" +
-                                "(Phiên bản hiện tại: $localVer)\n\n" +
-                                "Nội dung cập nhật:\n${remote.changelogVi}\n\n" +
-                                "Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)",
-                            primaryText = "NÂNG CẤP NGAY",
-                            secondaryText = "ĐỂ SAU",
+                            title = tr("PHÁT HIỆN BẢN CẬP NHẬT MỚI!"),
+                            body = tr("Đã có phiên bản mới: {}\n", remote.version) +
+                                tr("(Phiên bản hiện tại: {})\n\n", localVer) +
+                                tr("Nội dung cập nhật:\n{}\n\n", remote.changelog) +
+                                tr("Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)"),
+                            primaryText = tr("NÂNG CẤP NGAY"),
+                            secondaryText = tr("ĐỂ SAU"),
                         ) {
                             startUnifiedDownload(remote)
                         }
@@ -872,23 +899,23 @@ class LegendLauncherActivity : AppCompatActivity() {
                     if (localRom != null && localRom.exists() && localVer == remote.version) {
                         refreshAllStatus()
                         showDarkDialog(
-                            title = "BẢN MỚI NHẤT",
-                            body = "Bạn đang chơi phiên bản mới nhất ($localVer)!\nKhông có bản cập nhật mới.",
-                            primaryText = "ĐÓNG",
+                            title = tr("BẢN MỚI NHẤT"),
+                            body = tr("Bạn đang chơi phiên bản mới nhất ({})!\nKhông có bản cập nhật mới.", localVer),
+                            primaryText = tr("ĐÓNG"),
                             secondaryText = null,
                         )
                         return@post
                     }
 
-                    val curDisplay = localVer.ifEmpty { "Chưa có" }
+                    val curDisplay = localVer.ifEmpty { tr("Chưa có") }
                     showDarkDialog(
-                        title = "BẢN CẬP NHẬT MỚI!",
-                        body = "Phiên bản hiện tại: $curDisplay\n" +
-                            "Phiên bản mới: ${remote.version}\n\n" +
-                            "Nội dung cập nhật:\n${remote.changelogVi}\n\n" +
-                            "Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)",
-                        primaryText = "NÂNG CẤP NGAY",
-                        secondaryText = "BỎ QUA",
+                        title = tr("BẢN CẬP NHẬT MỚI!"),
+                        body = tr("Phiên bản hiện tại: {}\n", curDisplay) +
+                            tr("Phiên bản mới: {}\n\n", remote.version) +
+                            tr("Nội dung cập nhật:\n{}\n\n", remote.changelog) +
+                            tr("Nâng cấp ngay? (Tiến trình save được tự động chuyển sang bản mới 100%)"),
+                        primaryText = tr("NÂNG CẤP NGAY"),
+                        secondaryText = tr("BỎ QUA"),
                     ) {
                         startUnifiedDownload(remote)
                     }
@@ -897,9 +924,9 @@ class LegendLauncherActivity : AppCompatActivity() {
                 mainHandler.post {
                     refreshAllStatus()
                     showDarkDialog(
-                        title = "LỖI KẾT NỐI",
-                        body = "Không thể kết nối đến máy chủ cập nhật:\n${e.localizedMessage}",
-                        primaryText = "ĐÓNG",
+                        title = tr("LỖI KẾT NỐI"),
+                        body = tr("Không thể kết nối đến máy chủ cập nhật:\n{}", e.localizedMessage),
+                        primaryText = tr("ĐÓNG"),
                         secondaryText = null,
                     )
                 }
@@ -921,9 +948,9 @@ class LegendLauncherActivity : AppCompatActivity() {
                 mainHandler.post {
                     refreshAllStatus()
                     showDarkDialog(
-                        title = "LỖI KẾT NỐI",
-                        body = "Không thể lấy thông tin tải từ máy chủ:\n${e.localizedMessage}",
-                        primaryText = "ĐÓNG",
+                        title = tr("LỖI KẾT NỐI"),
+                        body = tr("Không thể lấy thông tin tải từ máy chủ:\n{}", e.localizedMessage),
+                        primaryText = tr("ĐÓNG"),
                         secondaryText = null,
                     )
                 }
@@ -939,16 +966,16 @@ class LegendLauncherActivity : AppCompatActivity() {
         if (isDownloadActive) return
         dlCancelled.set(false)
         isDownloadActive = true
-        lastDlTitle = "ĐANG TẢI ROM ${remote.version}..."
+        lastDlTitle = tr("ĐANG TẢI ROM {}...", remote.version)
         lastDlProgress = 0
-        lastDlStats = "Đang kết nối đến máy chủ cập nhật..."
+        lastDlStats = tr("Đang kết nối đến máy chủ cập nhật...")
 
         tvDlTitle.text = lastDlTitle
         pbDownload.progress = 0
         tvDlStats.text = lastDlStats
         btnDlCancel.setOnClickListener {
             dlCancelled.set(true)
-            tvDlStats.text = "Đang hủy…"
+            tvDlStats.text = tr("Đang hủy…")
         }
         openModalCard(cardDownload)
 
@@ -970,7 +997,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                         lastDlProgress = pct
                         lastDlStats = String.format(
                             Locale.US,
-                            "Đã tải: %.1f MB / %.1f MB (%d%%)   •   %.2f MB/s",
+                            tr("Đã tải: %.1f MB / %.1f MB (%d%%)   •   %.2f MB/s"),
                             downloaded / (1024.0 * 1024.0),
                             total / (1024.0 * 1024.0),
                             pct,
@@ -1016,12 +1043,12 @@ class LegendLauncherActivity : AppCompatActivity() {
                     closeOverlay()
                     refreshAllStatus()
                     showDarkDialog(
-                        title = "THÀNH CÔNG",
-                        body = "Đã cập nhật lên ${remote.version} thành công!\n" +
-                            "Đã kiểm tra ROM mới.\n\n" +
-                            "Bạn có thể bấm [VÀO GAME] ngay.",
-                        primaryText = "VÀO GAME NGAY",
-                        secondaryText = "ĐÓNG",
+                        title = tr("THÀNH CÔNG"),
+                        body = tr("Đã cập nhật lên {} thành công!\n", remote.version) +
+                            tr("Đã kiểm tra ROM mới.\n\n") +
+                            tr("Bạn có thể bấm [VÀO GAME] ngay."),
+                        primaryText = tr("VÀO GAME NGAY"),
+                        secondaryText = tr("ĐÓNG"),
                     ) {
                         onClickPlay()
                     }
@@ -1034,9 +1061,9 @@ class LegendLauncherActivity : AppCompatActivity() {
                     refreshAllStatus()
                     if (dlCancelled.get()) return@post
                     showDarkDialog(
-                        title = "LỖI TẢI ROM",
-                        body = "Không thể tải file ROM từ máy chủ:\n${e.localizedMessage}",
-                        primaryText = "ĐÓNG",
+                        title = tr("LỖI TẢI ROM"),
+                        body = tr("Không thể tải file ROM từ máy chủ:\n{}", e.localizedMessage),
+                        primaryText = tr("ĐÓNG"),
                         secondaryText = null,
                     )
                 }
@@ -1064,10 +1091,10 @@ class LegendLauncherActivity : AppCompatActivity() {
         }
 
         showDarkDialog(
-            title = "VỊ TRÍ THƯ MỤC GAME",
-            body = "Đường dẫn thư mục chứa ROM & Save đã được sao chép:\n${romDir.absolutePath}\n\n" +
-                "Dùng Cài đặt → Save để nhập, xuất hoặc mở các bản sao lưu trong ứng dụng.",
-            primaryText = "ĐÃ HIỂU",
+            title = tr("VỊ TRÍ THƯ MỤC GAME"),
+            body = tr("Đường dẫn thư mục chứa ROM & Save đã được sao chép:\n{}\n\n", romDir.absolutePath) +
+                tr("Dùng Cài đặt → Save để nhập, xuất hoặc mở các bản sao lưu trong ứng dụng."),
+            primaryText = tr("ĐÃ HIỂU"),
             secondaryText = null,
         )
     }
@@ -1077,22 +1104,22 @@ class LegendLauncherActivity : AppCompatActivity() {
         refreshAllStatus()
         if (synced != null && currentSaveInfo != null) {
             showDarkDialog(
-                title = "ĐỒNG BỘ SAVE THÀNH CÔNG",
-                body = "Đã quét và chuẩn hóa file Save khớp với phiên bản hiện tại!\n\n" +
+                title = tr("ĐỒNG BỘ SAVE THÀNH CÔNG"),
+                body = tr("Đã quét và chuẩn hóa file Save khớp với phiên bản hiện tại!\n\n") +
                     "File save: ${currentSaveInfo!!.name}\n" +
-                    "Dung lượng: ${currentSaveInfo!!.sizeKb} KB",
-                primaryText = "VỀ CÀI ĐẶT",
+                    tr("Dung lượng: {} KB", currentSaveInfo!!.sizeKb),
+                primaryText = tr("VỀ CÀI ĐẶT"),
                 secondaryText = null,
             ) {
                 showSettingsOverlay()
             }
         } else {
             showDarkDialog(
-                title = "CHƯA CÓ FILE SAVE",
-                body = "Chưa phát hiện file save (.sav) nào trong thư mục Game.\n\n" +
-                    "Bạn có thể bấm [NHẬP FILE SAVE] để chọn file .sav/.dsv từ máy hoặc vào game chơi để tạo save mới.",
-                primaryText = "NHẬP FILE SAVE",
-                secondaryText = "VỀ CÀI ĐẶT",
+                title = tr("CHƯA CÓ FILE SAVE"),
+                body = tr("Chưa phát hiện file save (.sav) nào trong thư mục Game.\n\n") +
+                    tr("Bạn có thể bấm [NHẬP FILE SAVE] để chọn file .sav/.dsv từ máy hoặc vào game chơi để tạo save mới."),
+                primaryText = tr("NHẬP FILE SAVE"),
+                secondaryText = tr("VỀ CÀI ĐẶT"),
             ) {
                 pickSaveLauncher.launch(arrayOf("*/*"))
             }
@@ -1101,27 +1128,27 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private fun showSaveImportTools() {
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Quét và chuẩn hóa save")
-            .setItems(arrayOf("Quét thư mục game", "Nhập file save (.sav / .dsv)")) { _, item ->
+            .setTitle(tr("Quét và chuẩn hóa save"))
+            .setItems(arrayOf(tr("Quét thư mục game"), tr("Nhập file save (.sav / .dsv)"))) { _, item ->
                 if (item == 0) onClickSyncSave() else pickSaveLauncher.launch(arrayOf("*/*"))
             }
-            .setNegativeButton("Hủy", null).show()
+            .setNegativeButton(tr("Hủy"), null).show()
     }
 
     private fun onClickExportSave() {
         val (romFile, _) = getCurrentRomInfo()
         val current = detectAndSyncSave(romFile)?.takeIf { it.isFile }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Xuất file save")
-            .setItems(arrayOf("Save đang chơi trên máy", "Save trên cloud")) { _, item ->
+            .setTitle(tr("Xuất file save"))
+            .setItems(arrayOf(tr("Save đang chơi trên máy"), tr("Save trên cloud"))) { _, item ->
                 if (item == 0) {
                     if (current != null) exportSave(current)
-                    else cloudMessage("Máy này chưa có file save để xuất.")
+                    else cloudMessage(tr("Máy này chưa có file save để xuất."))
                 } else {
                     exportCloudSave()
                 }
             }
-            .setNegativeButton("Hủy", null).show()
+            .setNegativeButton(tr("Hủy"), null).show()
     }
 
     private fun showLocalBackups() {
@@ -1130,28 +1157,28 @@ class LegendLauncherActivity : AppCompatActivity() {
                 !it.name.startsWith("drastic-recovery-")
         }?.sortedByDescending { it.lastModified() }.orEmpty()
         if (backups.isEmpty()) {
-            cloudMessage("Máy này chưa có bản sao lưu cũ.")
+            cloudMessage(tr("Máy này chưa có bản sao lưu cũ."))
             return
         }
         val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
         val options = backups.map { "${format.format(Date(it.lastModified()))} · ${it.nameWithoutExtension}" }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Thư mục backup save")
+            .setTitle(tr("Thư mục backup save"))
             .setItems(options.toTypedArray()) { _, item -> exportSave(backups[item]) }
-            .setNegativeButton("Hủy", null).show()
+            .setNegativeButton(tr("Hủy"), null).show()
     }
 
     private fun cloudExportDirectory() = File(cacheDir, "cloud-export")
 
     private fun exportCloudSave() {
         if (cloud.account() == null) {
-            cloudMessage("Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud.")
+            cloudMessage(tr("Bấm thẻ tài khoản trong Cài đặt để đăng nhập trước khi xuất save cloud."))
             return
         }
         runCloudWork({
-            val remote = cloud.latest() ?: throw java.io.IOException("Tài khoản chưa có save trên cloud.")
+            val remote = cloud.latest() ?: throw java.io.IOException(tr("Tài khoản chưa có save trên cloud."))
             val cache = cloudExportDirectory()
-            if (!cache.isDirectory && !cache.mkdirs()) throw java.io.IOException("Không tạo được tệp xuất save.")
+            if (!cache.isDirectory && !cache.mkdirs()) throw java.io.IOException(tr("Không tạo được tệp xuất save."))
             val source = File(cache, "Pokemon Legend Black 2 - cloud.sav")
             DraSticGameFiles.writeSave(source, remote.data)
             source
@@ -1166,7 +1193,7 @@ class LegendLauncherActivity : AppCompatActivity() {
     private fun importRomFromUri(uri: Uri) {
         val fileName = resolveFileName(uri) ?: "Pokemon Legend Black 2.nds"
         if (!fileName.lowercase(Locale.ROOT).endsWith(".nds")) {
-            Toast.makeText(this, "Vui lòng chọn đúng file ROM đuôi .nds!", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Vui lòng chọn đúng file ROM đuôi .nds!"), Toast.LENGTH_LONG).show()
             return
         }
         try {
@@ -1183,9 +1210,9 @@ class LegendLauncherActivity : AppCompatActivity() {
             saveLocalVersion()
             closeOverlay()
             refreshAllStatus()
-            Toast.makeText(this, "Đã nạp ROM: $fileName", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Đã nạp ROM: {}", fileName), Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi nhập file ROM: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Lỗi nhập file ROM: {}", e.localizedMessage), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1193,13 +1220,13 @@ class LegendLauncherActivity : AppCompatActivity() {
         val fileName = resolveFileName(uri) ?: "imported.sav"
         val lower = fileName.lowercase(Locale.ROOT)
         if (!lower.endsWith(".sav") && !lower.endsWith(".dsv")) {
-            Toast.makeText(this, "Vui lòng chọn file save đuôi .sav hoặc .dsv!", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Vui lòng chọn file save đuôi .sav hoặc .dsv!"), Toast.LENGTH_LONG).show()
             return
         }
         try {
             initEnvironment()
             var bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("Không thể đọc file save")
+                ?: throw IllegalStateException(tr("Không thể đọc file save"))
 
             // If DeSmuME .dsv (512KB + footer), extract clean 512KB raw battery save
             if (lower.endsWith(".dsv") && bytes.size > 524288) {
@@ -1220,10 +1247,10 @@ class LegendLauncherActivity : AppCompatActivity() {
             dest.writeBytes(bytes)
             detectAndSyncSave(romFile)
             refreshAllStatus()
-            Toast.makeText(this, "Đã nhập và chuẩn hóa save: $targetName", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Đã nhập và chuẩn hóa save: {}", targetName), Toast.LENGTH_LONG).show()
             showSettingsOverlay()
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi nhập file save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Lỗi nhập file save: {}", e.localizedMessage), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1232,14 +1259,14 @@ class LegendLauncherActivity : AppCompatActivity() {
             val parent = sav.canonicalFile.parentFile
             if (!sav.isFile || (parent != romDir.canonicalFile && parent != backupDir.canonicalFile &&
                     parent != cloudExportDirectory().canonicalFile)) {
-                throw IllegalStateException("Không tìm thấy file save đã chọn.")
+                throw IllegalStateException(tr("Không tìm thấy file save đã chọn."))
             }
             val data = sav.readBytes()
-            val stream = contentResolver.openOutputStream(destUri) ?: throw IllegalStateException("Không mở được tệp đích.")
+            val stream = contentResolver.openOutputStream(destUri) ?: throw IllegalStateException(tr("Không mở được tệp đích."))
             stream.use { it.write(data) }
-            Toast.makeText(this, "Đã xuất file save: ${sav.name}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Đã xuất file save: {}", sav.name), Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi xuất file save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, tr("Lỗi xuất file save: {}", e.localizedMessage), Toast.LENGTH_LONG).show()
         }
     }
 

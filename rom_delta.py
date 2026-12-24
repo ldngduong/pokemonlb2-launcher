@@ -6,6 +6,8 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from launcher_language import tr
+
 PATCH = "PokemonLegendBlack2.xdelta"
 MANIFEST = "rom-update.json"
 LIMIT = 32 << 20
@@ -13,7 +15,7 @@ LIMIT = 32 << 20
 
 def check(ok):
     if not ok:
-        raise ValueError("Dữ liệu cập nhật không hợp lệ.")
+        raise ValueError(tr("Dữ liệu cập nhật không hợp lệ."))
 
 
 def sha(path, cancelled=lambda: False):
@@ -158,7 +160,7 @@ def prepare(assets, nds, source, version, target, dest, fetch, cancelled, status
                 check(0 < m["size"] <= 4096 and 0 < d["size"] <= min(size-1, LIMIT))
                 with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
                     meta, patch = Path(folder)/MANIFEST, Path(folder)/PATCH
-                    status("Đang kiểm tra ROM hiện tại…")
+                    status(tr("Đang kiểm tra ROM hiện tại…"))
                     fetch(m, meta)
                     check(verified(m, meta))
                     j = json.loads(meta.read_bytes())
@@ -168,7 +170,7 @@ def prepare(assets, nds, source, version, target, dest, fetch, cancelled, status
                     check(source.stat().st_size == j["sourceSize"] and sha(source, cancelled) == j["sourceSha256"])
                     fetch(d, patch)
                     check(verified(d, patch))
-                    status("Đang áp dụng bản vá và kiểm tra ROM…")
+                    status(tr("Đang áp dụng bản vá và kiểm tra ROM…"))
                     decode(source, patch, dest, size, cancelled)
                     check(verified(nds, dest))
                     return "delta"
@@ -176,7 +178,7 @@ def prepare(assets, nds, source, version, target, dest, fetch, cancelled, status
                 if cancelled() or getattr(exc, "errno", None) == 28:
                     raise
                 dest.unlink(missing_ok=True)
-                status("Đang chuyển sang tải ROM đầy đủ…")
+                status(tr("Đang chuyển sang tải ROM đầy đủ…"))
         if cancelled():
             raise InterruptedError()
         fetch(nds, dest)

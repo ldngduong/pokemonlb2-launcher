@@ -15,8 +15,10 @@ import urllib.request
 
 import certifi
 
+from launcher_language import tr
 
-APP_VERSION = "1.0.11"
+
+APP_VERSION = "1.0.12"
 LAUNCHER_REPO = "ldngduong/pokemonlb2-launcher"
 LAUNCHER_API = f"https://api.github.com/repos/{LAUNCHER_REPO}/releases/latest"
 WINDOWS_ASSET = "PokemonLegendBlack2-Windows.exe"
@@ -26,13 +28,13 @@ DOWNLOAD_LIMIT = 100 * 1024 * 1024
 class HTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme != "https":
-            raise urllib.error.URLError("GitHub chuyển hướng đến địa chỉ không dùng HTTPS.")
+            raise urllib.error.URLError(tr("GitHub chuyển hướng đến địa chỉ không dùng HTTPS."))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def open_https(request, *, timeout):
     if urllib.parse.urlsplit(request.full_url).scheme != "https":
-        raise ValueError("Cần kết nối HTTPS.")
+        raise ValueError(tr("Cần kết nối HTTPS."))
     context = ssl.create_default_context()
     context.load_verify_locations(cafile=certifi.where())
     opener = urllib.request.build_opener(HTTPSRedirectHandler(), urllib.request.HTTPSHandler(context=context))
@@ -42,14 +44,13 @@ def open_https(request, *, timeout):
 def connection_error(error):
     reason = getattr(error, "reason", error)
     if isinstance(reason, ssl.SSLCertVerificationError):
-        return ("Không thể xác thực chứng chỉ HTTPS của GitHub. "
-                "Kiểm tra ngày giờ Windows hoặc thử lại trên mạng khác.")
+        return (tr("Không thể xác thực chứng chỉ HTTPS của GitHub. Kiểm tra ngày giờ Windows hoặc thử lại trên mạng khác."))
     return str(error)
 
 
 def version_number(value):
     if not re.fullmatch(r"v?\d+\.\d+\.\d+", value):
-        raise ValueError("Phiên bản launcher không hợp lệ.")
+        raise ValueError(tr("Phiên bản launcher không hợp lệ."))
     return tuple(map(int, value.removeprefix("v").split(".")))
 
 
@@ -66,7 +67,7 @@ def latest_update(user_agent):
     url = asset["browser_download_url"]
     expected_path = f"https://github.com/{LAUNCHER_REPO}/releases/download/{tag}/{WINDOWS_ASSET}"
     if url != expected_path or not re.fullmatch(r"[0-9a-fA-F]{64}", digest) or not 0 < size <= DOWNLOAD_LIMIT:
-        raise ValueError("Thông tin tệp cập nhật launcher không hợp lệ.")
+        raise ValueError(tr("Thông tin tệp cập nhật launcher không hợp lệ."))
     return tag, url, size, digest
 
 
@@ -84,7 +85,7 @@ def download_update(update, executable, user_agent, progress, cancelled):
                     raise InterruptedError()
                 count += len(chunk)
                 if count > expected_size:
-                    raise ValueError("Tệp tải về vượt dung lượng công bố.")
+                    raise ValueError(tr("Tệp tải về vượt dung lượng công bố."))
                 digest.update(chunk)
                 output.write(chunk)
                 progress(count * 100 // expected_size)
@@ -93,7 +94,7 @@ def download_update(update, executable, user_agent, progress, cancelled):
         if cancelled.is_set():
             raise InterruptedError()
         if count != expected_size or digest.hexdigest().lower() != expected_hash.lower():
-            raise ValueError("Tệp launcher tải về không khớp SHA-256 hoặc dung lượng.")
+            raise ValueError(tr("Tệp launcher tải về không khớp SHA-256 hoặc dung lượng."))
         return target
     except Exception:
         target.unlink(missing_ok=True)

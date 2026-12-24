@@ -20,7 +20,7 @@ object Build {
 $libs = Get-ChildItem "$env:USERPROFILE/.gradle/caches/modules-2/files-2.1" -Recurse -Filter *.jar |
     Where-Object Name -Match '^(kotlin-compiler-embeddable-2.4.10|kotlin-stdlib-2.4.10|kotlin-script-runtime-2.4.10|kotlin-reflect-2.4.0|annotations-13|kotlinx-coroutines-core-jvm-1.11.0)'
 $cp = ($libs.FullName -join ";") + ";$JsonJar"
-& $Java -cp $cp org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp $cp -d "$Folder/ota-tests.jar" "$src/ReleaseClient.kt" "$src/RomDelta.kt" "$Folder/Legacy.kt" "$Folder/Build.kt" tests/Compatibility.kt tests/DeltaQA.kt
+& $Java -cp $cp org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -cp $cp -d "$Folder/ota-tests.jar" "$src/ReleaseClient.kt" "$src/RomDelta.kt" "$src/Translation.kt" "$Folder/Legacy.kt" "$Folder/Build.kt" tests/Compatibility.kt tests/DeltaQA.kt
 if ($LASTEXITCODE) { throw "Kotlin compilation failed" }
 foreach ($case in "CompatibilityKt","DeltaQAKt") {
     & $Java -Xmx48m -cp "$cp;$Folder/ota-tests.jar" "me.magnum.melonds.legend.$case" $Base $Target $Folder

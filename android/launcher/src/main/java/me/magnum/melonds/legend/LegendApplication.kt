@@ -17,6 +17,7 @@ class LegendApplication : MelonDSApplication(), Application.ActivityLifecycleCal
 
     override fun onCreate() {
         super.onCreate()
+        Language.load(this)
         registerActivityLifecycleCallbacks(this)
     }
 

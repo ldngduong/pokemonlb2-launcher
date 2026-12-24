@@ -12,7 +12,7 @@ data class RemoteReleaseInfo(
     val romAssetName: String,
     val downloadUrl: String,
     val fileSize: Long,
-    val changelogVi: String,
+    val changelog: String,
     val assets: Map<String, JSONObject> = emptyMap()
 )
 
@@ -38,7 +38,7 @@ object ReleaseClient {
         try {
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("Máy chủ phản hồi mã lỗi $code")
+                throw IllegalStateException(tr("Máy chủ phản hồi mã lỗi {}", code))
             }
             val bodyText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(bodyText)
@@ -71,34 +71,24 @@ object ReleaseClient {
 
             if (ndsUrl.isEmpty()) {
                 throw IllegalStateException(
-                    "Không tìm thấy file ROM (.nds) trong bản phát hành $remoteVersion trên máy chủ."
+                    tr("Không tìm thấy file ROM (.nds) trong bản phát hành {} trên máy chủ.", remoteVersion)
                 )
             }
 
             val rawBody = json.optString("body", "")
-            val changelogVi = extractVietnameseChangelog(rawBody)
+            val changelog = Translation.releaseNotes(rawBody)
 
             return RemoteReleaseInfo(
                 version = remoteVersion,
                 romAssetName = ndsName,
                 downloadUrl = ndsUrl,
                 fileSize = ndsSize,
-                changelogVi = changelogVi,
+                changelog = changelog,
                 assets = files
             )
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun extractVietnameseChangelog(body: String): String {
-        if (body.isBlank()) return "Cập nhật tính năng và sửa lỗi."
-        val parsed = if (body.contains("### Tiếng Việt")) {
-            body.substringAfter("### Tiếng Việt").substringBefore("### English").trim()
-        } else {
-            body.trim()
-        }
-        return parsed.ifBlank { "Cập nhật tính năng và sửa lỗi." }
     }
 
     fun downloadFile(
@@ -112,7 +102,7 @@ object ReleaseClient {
         try {
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("Máy chủ trả về lỗi HTTP $code")
+                throw IllegalStateException(tr("Máy chủ trả về lỗi HTTP {}", code))
             }
 
             val contentLen = conn.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
@@ -143,7 +133,7 @@ object ReleaseClient {
                         }
                     }
                     if (!cancelled.get()) {
-                        require(expectedSize <= 0 || downloaded == expectedSize) { "Tải thiếu dữ liệu." }
+                        require(expectedSize <= 0 || downloaded == expectedSize) { tr("Tải thiếu dữ liệu.") }
                         output.fd.sync()
                     }
                 }
@@ -161,7 +151,7 @@ object ReleaseClient {
         var currentUrl = initialUrl
         var redirects = 0
         while (redirects < 8) {
-            require(URL(currentUrl).protocol == "https") { "Cần kết nối HTTPS." }
+            require(URL(currentUrl).protocol == "https") { tr("Cần kết nối HTTPS.") }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
@@ -175,7 +165,7 @@ object ReleaseClient {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (loc.isNullOrEmpty()) {
-                    throw IllegalStateException("Liên kết chuyển hướng từ máy chủ bị rỗng.")
+                    throw IllegalStateException(tr("Liên kết chuyển hướng từ máy chủ bị rỗng."))
                 }
                 currentUrl = URL(URL(currentUrl), loc).toString()
                 redirects++
@@ -183,7 +173,7 @@ object ReleaseClient {
                 return conn
             }
         }
-        throw IllegalStateException("Quá nhiều lần chuyển hướng từ máy chủ.")
+        throw IllegalStateException(tr("Quá nhiều lần chuyển hướng từ máy chủ."))
     }
 
 }

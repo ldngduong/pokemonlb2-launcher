@@ -1,5 +1,7 @@
 package me.magnum.melonds.legend;
 
+import static me.magnum.melonds.legend.TranslationKt.tr;
+
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -20,13 +22,13 @@ final class DraSticGameFiles {
     private DraSticGameFiles() {}
 
     static File stageUnadaptedRom(File source, File target, byte[] sha) throws IOException {
-        if (source.length() < 0x200) throw new IOException("Tệp ROM chưa đầy đủ.");
+        if (source.length() < 0x200) throw new IOException(tr("Tệp ROM chưa đầy đủ."));
         if (target.length() == source.length() && MessageDigest.isEqual(sha, digest(target))) return target;
         File pending = File.createTempFile("legend-drastic-", ".tmp", target.getParentFile());
         try {
             copy(source, pending);
             if (!MessageDigest.isEqual(sha, digest(pending)) || !pending.renameTo(target)) {
-                throw new IOException("Không thể chuẩn bị ROM DraStic.");
+                throw new IOException(tr("Không thể chuẩn bị ROM DraStic."));
             }
             return target;
         } finally {
@@ -36,14 +38,14 @@ final class DraSticGameFiles {
 
     static File prepareRom(File source, File destination, InputStream patch) throws IOException {
         try (DataInputStream input = new DataInputStream(patch)) {
-            if (input.readInt() != 0x4c424431) throw new IOException("Bản vá DraStic không hợp lệ.");
+            if (input.readInt() != 0x4c424431) throw new IOException(tr("Bản vá DraStic không hợp lệ."));
             long size = input.readLong();
             byte[] before = new byte[32];
             byte[] after = new byte[32];
             input.readFully(before);
             input.readFully(after);
             if (source.length() != size || !MessageDigest.isEqual(before, digest(source))) {
-                throw new IOException("Chưa có bản vá DraStic cho ROM này.");
+                throw new IOException(tr("Chưa có bản vá DraStic cho ROM này."));
             }
             if (destination.length() == size && MessageDigest.isEqual(after, digest(destination))) {
                 return destination;
@@ -58,7 +60,7 @@ final class DraSticGameFiles {
                         long offset = input.readLong();
                         int length = input.readUnsignedShort();
                         if (length == 0 || offset < previousEnd || offset > size - length) {
-                            throw new IOException("Bản vá DraStic không hợp lệ.");
+                            throw new IOException(tr("Bản vá DraStic không hợp lệ."));
                         }
                         byte[] data = new byte[length];
                         input.readFully(data);
@@ -69,9 +71,9 @@ final class DraSticGameFiles {
                     output.getFD().sync();
                 }
                 if (input.read() != -1 || !MessageDigest.isEqual(after, digest(pending))) {
-                    throw new IOException("ROM DraStic không khớp mã kiểm tra.");
+                    throw new IOException(tr("ROM DraStic không khớp mã kiểm tra."));
                 }
-                if (!pending.renameTo(destination)) throw new IOException("Không thể ghi ROM DraStic.");
+                if (!pending.renameTo(destination)) throw new IOException(tr("Không thể ghi ROM DraStic."));
                 return destination;
             } finally {
                 pending.delete();
@@ -80,7 +82,7 @@ final class DraSticGameFiles {
     }
 
     static byte[] readSave(InputStream source) throws IOException {
-        if (source == null) throw new IOException("Không thể đọc save.");
+        if (source == null) throw new IOException(tr("Không thể đọc save."));
         try (DataInputStream input = new DataInputStream(source)) {
             byte[] data = new byte[RAW_SAVE_SIZE];
             input.readFully(data);
@@ -91,11 +93,11 @@ final class DraSticGameFiles {
                 input.readFully(footer, 1, footer.length - 1);
                 if (input.read() != -1 || !Arrays.equals(SAVE_MARKER,
                         Arrays.copyOfRange(footer, footer.length - SAVE_MARKER.length, footer.length))) {
-                    throw new IOException("Định dạng save DraStic không hợp lệ.");
+                    throw new IOException(tr("Định dạng save DraStic không hợp lệ."));
                 }
             }
             if (!validBlock(data, 0) && !validBlock(data, 0x26000)) {
-                throw new IOException("Save không có bản ghi hợp lệ của Pokémon Black 2.");
+                throw new IOException(tr("Save không có bản ghi hợp lệ của Pokémon Black 2."));
             }
             return data;
         }
@@ -113,7 +115,7 @@ final class DraSticGameFiles {
                 while (i < base + 0x26000 && data[i] == empty) i++;
             }
             if (i != base + 0x26000) {
-                throw new IOException("Bản lưu đang ghi hoặc chưa hoàn chỉnh.");
+                throw new IOException(tr("Bản lưu đang ghi hoặc chưa hoàn chỉnh."));
             }
         }
         return data;
@@ -126,7 +128,7 @@ final class DraSticGameFiles {
                 output.write(data);
                 output.getFD().sync();
             }
-            if (!pending.renameTo(destination)) throw new IOException("Không thể ghi save.");
+            if (!pending.renameTo(destination)) throw new IOException(tr("Không thể ghi save."));
         } finally {
             pending.delete();
         }

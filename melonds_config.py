@@ -168,6 +168,7 @@ def default_launcher_settings() -> dict[str, Any]:
         "auto_fast_forward": DEFAULT_AUTO_FF,
         "ff_hotkey_qt": DEFAULT_HOTKEY_QT,
         "ff_hotkey_label": DEFAULT_HOTKEY_LABEL,
+        "language": "",  # Empty follows the Windows display language.
     }
 
 
@@ -175,6 +176,9 @@ def normalize_launcher_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
     cfg = default_launcher_settings()
     if not isinstance(raw, dict):
         return cfg
+
+    if raw.get("language") in ("vi", "en", "es"):
+        cfg["language"] = raw["language"]
 
     speed = str(raw.get("fast_forward_speed", DEFAULT_SPEED)).strip().lower()
     if speed in SPEED_TO_FPS:

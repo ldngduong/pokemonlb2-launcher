@@ -129,6 +129,8 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <include layout="@layout/language_bar" />
+
     <!-- In-App Dark Glass Modals -->
     <include layout="@layout/overlay_modals" />
 

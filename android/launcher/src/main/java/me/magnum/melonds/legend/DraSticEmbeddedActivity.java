@@ -1,5 +1,7 @@
 package me.magnum.melonds.legend;
 
+import static me.magnum.melonds.legend.TranslationKt.tr;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.Configuration;
@@ -171,7 +173,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             copyAsset(root, "LC_default.dat", "config/LC_default.dat");
             copyAsset(root, "drastic_bios_arm7.bin", "system/drastic_bios_arm7.bin");
             copyAsset(root, "drastic_bios_arm9.bin", "system/drastic_bios_arm9.bin");
-            if (!rom.isFile()) throw new IOException("Không tìm thấy ROM DraStic.");
+            if (!rom.isFile()) throw new IOException(tr("Không tìm thấy ROM DraStic."));
             String revision = getIntent().getStringExtra(DraSticSession.ROM_REVISION);
             savestateDir = DraSticSession.prepareSavestateDirectory(root, revision);
             DraSticPathCache.configure(root, rom);
@@ -184,7 +186,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 relay = new EmbeddedRelay(root);
                 relay.start();
             } else {
-                Toast.makeText(this, "ROM này chơi offline. Bản tương thích DraStic cần thiết để chơi online.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, tr("ROM này chơi offline. Bản tương thích DraStic cần thiết để chơi online."), Toast.LENGTH_LONG).show();
             }
             final long startupConfig = config;
             String cloudAccount = getIntent().getStringExtra(DraSticSession.CLOUD_ACCOUNT);
@@ -235,7 +237,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (exitRequested || result) finish();
-                    else showError("Không mở được ROM bằng DraStic.");
+                    else showError(tr("Không mở được ROM bằng DraStic."));
                 });
             }, "legend-embedded-emulation"));
         } catch (IOException | LinkageError failure) {
@@ -347,9 +349,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void confirmExit() {
-        new AlertDialog.Builder(this).setTitle("Thoát game?")
-                .setMessage("Nhớ lưu tiến trình trong game trước khi thoát.")
-                .setNegativeButton("Chơi tiếp", null).setPositiveButton("Thoát", (dialog, button) -> {
+        new AlertDialog.Builder(this).setTitle(tr("Thoát game?"))
+                .setMessage(tr("Nhớ lưu tiến trình trong game trước khi thoát."))
+                .setNegativeButton(tr("Chơi tiếp"), null).setPositiveButton(tr("Thoát"), (dialog, button) -> {
                     exitRequested = true;
                     DraSticJNI.quitSystem();
                 }).show();
@@ -357,12 +359,12 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
     private void showGameMenu() {
         if (stateInProgress) return;
-        new AlertDialog.Builder(this).setTitle("Menu")
-                .setItems(new String[]{"Lưu trạng thái", "Tải trạng thái",
-                        soundEnabled ? "Tiếng game · Bật" : "Tiếng game · Tắt",
-                        "Nút cảm ứng", "Bố cục màn ngang", "Bố cục màn dọc", "Giao diện",
-                        useJoystick ? "Di chuyển · Joystick" : "Di chuyển · Mũi tên",
-                        "Thoát về launcher"}, (dialog, choice) -> {
+        new AlertDialog.Builder(this).setTitle(tr("Menu"))
+                .setItems(new String[]{tr("Lưu trạng thái"), tr("Tải trạng thái"),
+                        soundEnabled ? tr("Tiếng game · Bật") : tr("Tiếng game · Tắt"),
+                        tr("Nút cảm ứng"), tr("Bố cục màn ngang"), tr("Bố cục màn dọc"), tr("Giao diện"),
+                        useJoystick ? tr("Di chuyển · Joystick") : tr("Di chuyển · Mũi tên"),
+                        tr("Thoát về launcher")}, (dialog, choice) -> {
                     switch (choice) {
                         case 0: chooseSavestate(true); break;
                         case 1: chooseSavestate(false); break;
@@ -378,15 +380,15 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void chooseTouchControls() {
-        new AlertDialog.Builder(this).setTitle("Nút cảm ứng")
-                .setSingleChoiceItems(new String[]{"Tự ẩn khi dùng tay cầm", "Luôn hiện"},
+        new AlertDialog.Builder(this).setTitle(tr("Nút cảm ứng"))
+                .setSingleChoiceItems(new String[]{tr("Tự ẩn khi dùng tay cầm"), tr("Luôn hiện")},
                         alwaysShowTouchControls ? 1 : 0, (dialog, choice) -> {
                     alwaysShowTouchControls = choice == 1;
                     getPreferences(MODE_PRIVATE).edit()
                             .putBoolean("always_show_touch_controls", alwaysShowTouchControls).apply();
                     updateControlVisibility();
                     dialog.dismiss();
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private void toggleSound() {
@@ -400,31 +402,31 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 DraSticJNI.pauseSystem(0);
             }
         }
-        Toast.makeText(this, soundEnabled ? "Đã bật tiếng game." : "Đã tắt tiếng game.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, soundEnabled ? tr("Đã bật tiếng game.") : tr("Đã tắt tiếng game."), Toast.LENGTH_SHORT).show();
     }
 
     private void choosePortraitLayout() {
-        new AlertDialog.Builder(this).setTitle("Bố cục màn dọc")
-                .setSingleChoiceItems(new String[]{"Thu gọn màn dưới", "Màn dưới tràn chiều ngang"},
+        new AlertDialog.Builder(this).setTitle(tr("Bố cục màn dọc"))
+                .setSingleChoiceItems(new String[]{tr("Thu gọn màn dưới"), tr("Màn dưới tràn chiều ngang")},
                         fullPortraitTouchscreen ? 1 : 0, (dialog, choice) -> {
                     fullPortraitTouchscreen = choice == 1;
                     getPreferences(MODE_PRIVATE).edit()
                             .putBoolean("full_portrait_touchscreen", fullPortraitTouchscreen).apply();
                     screens.layoutControls(screens.getWidth(), screens.getHeight());
                     dialog.dismiss();
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private void chooseLandscapeLayout() {
-        new AlertDialog.Builder(this).setTitle("Bố cục màn ngang")
-                .setSingleChoiceItems(new String[]{"Màn chính lớn", "Hai màn bằng nhau · Nút lớn"},
+        new AlertDialog.Builder(this).setTitle(tr("Bố cục màn ngang"))
+                .setSingleChoiceItems(new String[]{tr("Màn chính lớn"), tr("Hai màn bằng nhau · Nút lớn")},
                         largeLandscapeControls ? 1 : 0, (dialog, choice) -> {
                     largeLandscapeControls = choice == 1;
                     getPreferences(MODE_PRIVATE).edit()
                             .putBoolean("large_landscape_controls", largeLandscapeControls).apply();
                     screens.layoutControls(screens.getWidth(), screens.getHeight());
                     dialog.dismiss();
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private File savestateFile(int slot) {
@@ -437,35 +439,35 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
     private void chooseSavestate(boolean save) {
         if (savestatesBlocked()) {
-            Toast.makeText(this, "Hãy thoát phiên online để dùng trạng thái lưu.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, tr("Hãy thoát phiên online để dùng trạng thái lưu."), Toast.LENGTH_LONG).show();
             return;
         }
-        String title = save ? "Lưu trạng thái" : "Tải trạng thái";
+        String title = save ? tr("Lưu trạng thái") : tr("Tải trạng thái");
         String[] slots = new String[SAVESTATE_SLOTS];
         boolean[] occupied = new boolean[SAVESTATE_SLOTS];
         for (int slot = 0; slot < slots.length; slot++) {
             long modified = savestateFile(slot).lastModified();
             occupied[slot] = modified != 0;
             String status = occupied[slot] ? DateUtils.formatDateTime(this, modified,
-                    DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_SHOW_TIME) : "Trống";
-            slots[slot] = "Ô " + (slot + 1) + " · " + status;
+                    DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_SHOW_TIME) : tr("Trống");
+            slots[slot] = tr("Ô ") + (slot + 1) + " · " + status;
         }
         new AlertDialog.Builder(this).setTitle(title)
                 .setItems(slots, (dialog, slot) -> {
                     if (!save && !occupied[slot]) {
-                        Toast.makeText(this, "Ô này chưa có trạng thái lưu.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, tr("Ô này chưa có trạng thái lưu."), Toast.LENGTH_SHORT).show();
                     } else if (save && !occupied[slot]) {
                         runSavestate(true, slot);
                     } else {
                         new AlertDialog.Builder(this)
-                                .setTitle((save ? "Ghi đè ô " : "Tải ô ") + (slot + 1) + "?")
-                                .setMessage(save ? "Trạng thái cũ trong ô này sẽ bị thay thế."
-                                        : "Game sẽ quay về thời điểm lưu trong ô này.")
-                                .setNegativeButton("Hủy", null)
-                                .setPositiveButton(save ? "Ghi đè" : "Tải", (confirm, button) -> runSavestate(save, slot))
+                                .setTitle((save ? tr("Ghi đè ô ") : tr("Tải ô ")) + (slot + 1) + "?")
+                                .setMessage(save ? tr("Trạng thái cũ trong ô này sẽ bị thay thế.")
+                                        : tr("Game sẽ quay về thời điểm lưu trong ô này."))
+                                .setNegativeButton(tr("Hủy"), null)
+                                .setPositiveButton(save ? tr("Ghi đè") : tr("Tải"), (confirm, button) -> runSavestate(save, slot))
                                 .show();
                     }
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private void runSavestate(boolean save, int slot) {
@@ -493,7 +495,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 byte[] battery = DraSticGameFiles.batteryDigest(working);
                 if (!save && (!isDraSticState(state) || !DraSticGameFiles.matchesPair(binding,
                         DraSticGameFiles.statePair(state, battery)))) {
-                    throw new IOException("Trạng thái không khớp bản lưu trong game. Hãy vào game bằng Tiếp tục.");
+                    throw new IOException(tr("Trạng thái không khớp bản lưu trong game. Hãy vào game bằng Tiếp tục."));
                 }
                 boolean blocked;
                 boolean accepted;
@@ -510,18 +512,18 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     Thread.sleep(1400);
                     if (!running || exitRequested ||
                             !java.util.Arrays.equals(battery, DraSticGameFiles.batteryDigest(working))) {
-                        throw new IOException("Game đang ghi save. Hãy lưu lại trạng thái sau vài giây.");
+                        throw new IOException(tr("Game đang ghi save. Hãy lưu lại trạng thái sau vài giây."));
                     }
                     DraSticGameFiles.writeSave(binding, DraSticGameFiles.statePair(state, battery));
                 }
-                message = blocked ? "Hãy thoát phiên online để dùng trạng thái lưu."
-                        : success ? (save ? "Đã lưu vào ô " : "Đã tải ô ") + (slot + 1) + "."
-                        : (save ? "Không lưu được trạng thái." : "Không tải được trạng thái.");
+                message = blocked ? tr("Hãy thoát phiên online để dùng trạng thái lưu.")
+                        : success ? (save ? tr("Đã lưu vào ô ") : tr("Đã tải ô ")) + (slot + 1) + "."
+                        : (save ? tr("Không lưu được trạng thái.") : tr("Không tải được trạng thái."));
             } catch (IOException invalid) {
                 message = invalid.getMessage();
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                message = "Thao tác trạng thái đã bị gián đoạn.";
+                message = tr("Thao tác trạng thái đã bị gián đoạn.");
             } finally {
                 if (watch != null) watch.stopWatching();
             }
@@ -547,13 +549,13 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void chooseDirectionControl() {
-        new AlertDialog.Builder(this).setTitle("Điều khiển di chuyển")
-                .setSingleChoiceItems(new String[]{"Mũi tên", "Joystick"}, useJoystick ? 1 : 0, (dialog, choice) -> {
+        new AlertDialog.Builder(this).setTitle(tr("Điều khiển di chuyển"))
+                .setSingleChoiceItems(new String[]{tr("Mũi tên"), "Joystick"}, useJoystick ? 1 : 0, (dialog, choice) -> {
                     useJoystick = choice == 1;
                     getPreferences(MODE_PRIVATE).edit().putBoolean("virtual_joystick", useJoystick).apply();
                     screens.clearControls();
                     dialog.dismiss();
-                }).setNegativeButton("Đóng", null).show();
+                }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private void chooseShellColor() {
@@ -562,7 +564,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
                 TextView row = (TextView) super.getView(position, recycled, parent);
                 ShellColor color = colors[position];
-                row.setText(color.label + (color == shellColor ? "  ✓" : ""));
+                row.setText(tr(color.label) + (color == shellColor ? "  ✓" : ""));
                 GradientDrawable swatch = new GradientDrawable();
                 swatch.setShape(GradientDrawable.OVAL);
                 swatch.setColor(color.base);
@@ -573,16 +575,16 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 return row;
             }
         };
-        new AlertDialog.Builder(this).setTitle("Giao diện").setAdapter(choices, (dialog, position) -> {
+        new AlertDialog.Builder(this).setTitle(tr("Giao diện")).setAdapter(choices, (dialog, position) -> {
             shellColor = colors[position];
             getPreferences(MODE_PRIVATE).edit().putString("shell_color", shellColor.name()).apply();
             screens.updatePalette();
-        }).setNegativeButton("Đóng", null).show();
+        }).setNegativeButton(tr("Đóng"), null).show();
     }
 
     private void showError(String message) {
         new AlertDialog.Builder(this).setTitle("DraStic").setMessage(message)
-                .setPositiveButton("Đóng", (dialog, button) -> finish()).setOnCancelListener(dialog -> finish()).show();
+                .setPositiveButton(tr("Đóng"), (dialog, button) -> finish()).setOnCancelListener(dialog -> finish()).show();
     }
 
     private void toggleFastForward() {
@@ -594,7 +596,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         updatePresentationRate();
         if (screens != null) screens.invalidate();
         if (screens != null) screens.announceForAccessibility((config & FAST_FORWARD) != 0
-                ? "Đã bật tăng tốc" : "Đã tắt tăng tốc");
+                ? tr("Đã bật tăng tốc") : tr("Đã tắt tăng tốc"));
     }
 
     private void updatePresentationRate() {
@@ -747,7 +749,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             Arrays.fill(captured, -1);
             for (int i = 0; i < buttons.length; i++) buttons[i] = new RectF();
             paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            setContentDescription("Hai màn hình Nintendo DS và bộ điều khiển cảm ứng");
+            setContentDescription(tr("Hai màn hình Nintendo DS và bộ điều khiển cảm ứng"));
         }
 
         @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {

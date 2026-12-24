@@ -117,8 +117,8 @@ android {
         applicationId = "com.legendblack2.app"
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
-        versionCode = 52
-        versionName = "1.0.11"
+        versionCode = 53
+        versionName = "1.0.12"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
     }
     signingConfigs {
@@ -142,6 +142,7 @@ android {
     sourceSets.named("main") {
         jniLibs.directories.add(melonFiles.get().asFile.absolutePath)
         jniLibs.directories.add(embeddedFiles.get().dir("jniLibs").asFile.absolutePath)
+        assets.directories.add(rootProject.file("../assets/languages").absolutePath)
         assets.directories.add(embeddedFiles.get().dir("assets").asFile.absolutePath)
     }
     packaging.jniLibs.useLegacyPackaging = true

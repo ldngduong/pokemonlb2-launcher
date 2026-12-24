@@ -165,7 +165,7 @@ internal object RomDelta {
                 val patch = File(dest.path+".xdelta")
                 try {
                     require(meta.getLong("size") in 1..4096L && delta.getLong("size") in 1..minOf(size-1,33554432L))
-                    status("Đang kiểm tra ROM hiện tại…")
+                    status(tr("Đang kiểm tra ROM hiện tại…"))
                     fetchChecked(meta,manifest)
                     val j = JSONObject(manifest.readText())
                     require(j.getString("format") == "lb2-vcdiff-1" && j.getString("from") == version && j.getString("to") == remote.version)
@@ -173,14 +173,14 @@ internal object RomDelta {
                     require(j.getLong("patchSize") == delta.getLong("size") && "sha256:"+j.getString("patchSha256") == delta.getString("digest"))
                     require(source.length() == j.getLong("sourceSize") && digest(source,cancel) == j.getString("sourceSha256"))
                     fetchChecked(delta,patch)
-                    status("Đang áp dụng bản vá và kiểm tra ROM…")
+                    status(tr("Đang áp dụng bản vá và kiểm tra ROM…"))
                     decode(source,patch,dest,size,cancel)
                     require(digest(dest,cancel) == expected)
                     return
                 } catch (e: Exception) {
                     if (cancel.get() || e.message?.contains("ENOSPC") == true) throw e
                     dest.delete()
-                    status("Đang chuyển sang tải ROM đầy đủ…")
+                    status(tr("Đang chuyển sang tải ROM đầy đủ…"))
                 } finally {
                     manifest.delete()
                     patch.delete()
@@ -189,7 +189,7 @@ internal object RomDelta {
             check(!cancel.get())
             fetch(remote.downloadUrl,dest,size)
             require(dest.length() == size && (expected.isBlank() || expected == "null" || digest(dest,cancel) == expected)) {
-                "ROM tải về không khớp bản phát hành."
+                tr("ROM tải về không khớp bản phát hành.")
             }
         } catch (e: Exception) {
             dest.delete()
