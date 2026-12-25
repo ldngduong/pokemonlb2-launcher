@@ -17,6 +17,8 @@ public final class DraSticJNI {
     public static native void quitSystem();
     public static native void releaseSystem();
     public static native int getFrameInfo();
+    public static native void waitScreen();
+    public static native void signalScreen();
     public static native void renderFrame(int topTexture, int bottomTexture, boolean swapScreens);
     public static native int updateFrame(int pad, int coordinates, int turboButtons);
     public static native void updateInput(int pad, int coordinates, int turboButtons);

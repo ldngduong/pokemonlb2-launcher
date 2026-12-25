@@ -334,5 +334,17 @@
   "Xanh ngọc": ["Teal", "Turquesa"],
   "Kem": ["Cream", "Crema"],
   "Cam đào": ["Apricot", "Albaricoque"],
-  "Đỏ cam": ["Vermilion", "Bermellón"]
+  "Đỏ cam": ["Vermilion", "Bermellón"],
+  "3D đa luồng · Bật": ["Threaded 3D · On", "3D multihilo · Sí"],
+  "3D đa luồng · Tắt": ["Threaded 3D · Off", "3D multihilo · No"],
+  "Số khung hình · Hiện": ["Frame rate · Shown", "Fotogramas · Visibles"],
+  "Số khung hình · Ẩn": ["Frame rate · Hidden", "Fotogramas · Ocultos"],
+  "Đã bật 3D đa luồng": ["Threaded 3D is on", "3D multihilo activado"],
+  "Đã tắt 3D đa luồng": ["Threaded 3D is off", "3D multihilo desactivado"],
+  "Có hiệu lực từ lần mở game sau, hoặc khi bạn chọn Reset game.": ["Takes effect the next time you open the game, or when you choose Reset game.", "Se aplicará la próxima vez que abras el juego o al elegir Reiniciar juego."],
+  "Chế độ này đang thử nghiệm. Nó giúp game nhẹ hơn nhưng đôi khi có thể làm game đứng hình.": ["This mode is experimental. It makes the game lighter to run but can sometimes freeze it.", "Este modo es experimental. Aligera el juego, pero a veces puede congelarlo."],
+  "Game bị đứng hình": ["The game is frozen", "El juego se ha congelado"],
+  "Có thể do 3D đa luồng. Launcher sẽ tắt chế độ này và mở lại. Save trong game vẫn còn, phần chưa lưu sẽ mất.": ["Threaded 3D may be the cause. The launcher will turn it off and reopen. Your in-game save is kept, anything not saved is lost.", "Puede deberse al 3D multihilo. El launcher lo desactivará y se reabrirá. Tu partida guardada se conserva; lo no guardado se perderá."],
+  "Chờ thêm": ["Keep waiting", "Seguir esperando"],
+  "Mở lại": ["Reopen", "Reabrir"]
 }

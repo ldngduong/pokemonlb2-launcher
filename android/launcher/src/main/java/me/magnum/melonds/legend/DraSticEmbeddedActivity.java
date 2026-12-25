@@ -4,6 +4,7 @@ import static me.magnum.melonds.legend.TranslationKt.tr;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Bitmap;
@@ -25,9 +26,13 @@ import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.FileObserver;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
 import android.text.format.DateUtils;
 import android.util.Log;
 import android.view.Display;
+import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -62,8 +67,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private static final long LUA_ENABLED = 1L << 42;
     private static final long RAW_SAVE = 1L << 50;
     private static final long FAST_FORWARD = 1L << 29;
+    private static final long THREADED_3D = 1L << 28;
     private static final long SOUND = 1L << 31;
     private static final long DEFAULT_AUDIO_LATENCY = 3L << 8;
+    private static final int FROZEN_AFTER_MS = 8000;
     private static final int STYLUS = 12;
     private static final int DIRECTION_PAD = 13;
     private static final int SPEED_BUTTON = 14;
@@ -101,6 +108,13 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private boolean alwaysShowTouchControls;
     private int activeControllerId = -1;
     private boolean stateInProgress;
+    private final DraSticFrames frameCounter = new DraSticFrames();
+    private final Handler clock = new Handler(Looper.getMainLooper());
+    private final Runnable tick = this::checkFrames;
+    private boolean threaded3d;
+    private boolean showFrameRate;
+    private boolean freezeReported;
+    private TextView frameRate;
     private File savestateDir;
 
     private enum ShellColor {
@@ -150,6 +164,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         fullPortraitTouchscreen = getPreferences(MODE_PRIVATE).getBoolean("full_portrait_touchscreen", false);
         largeLandscapeControls = getPreferences(MODE_PRIVATE).getBoolean("large_landscape_controls", false);
         alwaysShowTouchControls = getPreferences(MODE_PRIVATE).getBoolean("always_show_touch_controls", false);
+        threaded3d = getPreferences(MODE_PRIVATE).getBoolean("threaded_3d", false);
+        showFrameRate = getPreferences(MODE_PRIVATE).getBoolean("show_frame_rate", getPackageName().endsWith(".qa"));
+        if (threaded3d) config |= THREADED_3D;
         shellColor = ShellColor.KYUREM;
         for (ShellColor color : ShellColor.values()) {
             if (color.name().equals(storedColor)) shellColor = color;
@@ -219,21 +236,32 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             FrameLayout game = new FrameLayout(this);
             game.addView(surface);
             game.addView(screens);
+            frameRate = new TextView(this);
+            frameRate.setTextColor(Color.WHITE);
+            frameRate.setTextSize(12);
+            frameRate.setPadding(12, 4, 12, 4);
+            frameRate.setBackgroundColor(0xa0000000);
+            frameRate.setVisibility(View.GONE);
+            game.addView(frameRate, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
             ViewCompat.setOnApplyWindowInsetsListener(game, (view, insets) -> {
                 screens.setSafeArea(insets.getInsets(WindowInsetsCompat.Type.displayCutout()
                         | WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.mandatorySystemGestures()),
                         insets.getInsets(WindowInsetsCompat.Type.displayCutout()));
+                frameRate.setTranslationY(insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top);
                 return insets;
             });
             setContentView(game);
             ViewCompat.requestApplyInsets(game);
             screens.post(this::updatePresentationRate);
+            frameCounter.start();
             DraSticSession.startEngine(new Thread(() -> {
                 if (battery != null) battery.start();
                 boolean result;
                 try {
                     result = DraSticJNI.startGame(rom.getAbsolutePath(), -1, startupConfig, 0, false, -1);
                 } finally {
+                    frameCounter.stop();
                     synchronized (frames) {
                         running = false;
                         DraSticJNI.releaseSystem();
@@ -285,6 +313,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
     @Override protected void onPause() {
         resumed = false;
+        clock.removeCallbacks(tick);
         if (inputManager != null) inputManager.unregisterInputDeviceListener(this);
         if (running) {
             pad = 0;
@@ -310,6 +339,58 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         synchronized (frames) {
             if (running && !exitRequested) DraSticJNI.pauseSystem(0);
         }
+        frameCounter.resumeIfStarted();
+        clock.removeCallbacks(tick);
+        clock.postDelayed(tick, 1000);
+    }
+
+    private void checkFrames() {
+        if (!resumed || !running || exitRequested) return;
+        int[] measured = frameCounter.measure();
+        if (frameRate != null) {
+            frameRate.setVisibility(showFrameRate && measured != null ? View.VISIBLE : View.GONE);
+            if (measured != null) {
+                frameRate.setText(measured[0] + " fps · " + measured[1] + " ms" + ((config & THREADED_3D) != 0 ? " · 3D+" : ""));
+            }
+        }
+        if (measured != null && measured[1] >= FROZEN_AFTER_MS && (config & THREADED_3D) != 0
+                && !freezeReported && !stateInProgress) reportFreeze();
+        clock.postDelayed(tick, 1000);
+    }
+
+    // A frozen core cannot be closed, so the whole app starts again. The launcher then picks up the
+    // battery file the way it does after any session that ended early.
+    private void reportFreeze() {
+        freezeReported = true;
+        Log.e("EmbeddedDraStic", "No frame for " + FROZEN_AFTER_MS + " ms with threaded 3D");
+        new AlertDialog.Builder(this).setTitle(tr("Game bị đứng hình"))
+                .setMessage(tr("Có thể do 3D đa luồng. Launcher sẽ tắt chế độ này và mở lại. Save trong game vẫn còn, phần chưa lưu sẽ mất."))
+                .setCancelable(false)
+                .setNegativeButton(tr("Chờ thêm"), (dialog, button) -> {
+                    frameCounter.resumeIfStarted();
+                    freezeReported = false;
+                })
+                .setPositiveButton(tr("Mở lại"), (dialog, button) -> {
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("threaded_3d", false).commit();
+                    Intent launcher = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                    if (launcher != null) startActivity(Intent.makeRestartActivityTask(launcher.getComponent()));
+                    Process.killProcess(Process.myPid());
+                }).show();
+    }
+
+    private void toggleThreaded3d() {
+        threaded3d = !threaded3d;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("threaded_3d", threaded3d).apply();
+        new AlertDialog.Builder(this).setTitle(threaded3d ? tr("Đã bật 3D đa luồng") : tr("Đã tắt 3D đa luồng"))
+                .setMessage(tr("Có hiệu lực từ lần mở game sau, hoặc khi bạn chọn Reset game.")
+                        + (threaded3d ? "\n\n" + tr("Chế độ này đang thử nghiệm. Nó giúp game nhẹ hơn nhưng đôi khi có thể làm game đứng hình.") : ""))
+                .setPositiveButton(tr("Đóng"), null).show();
+    }
+
+    private void toggleFrameRate() {
+        showFrameRate = !showFrameRate;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("show_frame_rate", showFrameRate).apply();
+        if (!showFrameRate && frameRate != null) frameRate.setVisibility(View.GONE);
     }
 
     @Override public void onInputDeviceAdded(int deviceId) { refreshController(); }
@@ -396,6 +477,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         synchronized (frames) {
             if (!running || exitRequested) return;
             exitRequested = true;
+            frameCounter.stop();
             DraSticJNI.quitSystem();
         }
     }
@@ -444,6 +526,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         soundEnabled ? tr("Tiếng game · Bật") : tr("Tiếng game · Tắt"),
                         tr("Nút cảm ứng"), tr("Bố cục màn ngang"), tr("Bố cục màn dọc"), tr("Giao diện"),
                         useJoystick ? tr("Di chuyển · Joystick") : tr("Di chuyển · Mũi tên"),
+                        threaded3d ? tr("3D đa luồng · Bật") : tr("3D đa luồng · Tắt"),
+                        showFrameRate ? tr("Số khung hình · Hiện") : tr("Số khung hình · Ẩn"),
                         tr("Reset game"), tr("Thoát về launcher")}, (dialog, choice) -> {
                     switch (choice) {
                         case 0: chooseSavestate(true); break;
@@ -454,8 +538,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         case 5: choosePortraitLayout(); break;
                         case 6: chooseShellColor(); break;
                         case 7: chooseDirectionControl(); break;
-                        case 8: confirmReset(); break;
-                        case 9: confirmExit(); break;
+                        case 8: toggleThreaded3d(); break;
+                        case 9: toggleFrameRate(); break;
+                        case 10: confirmReset(); break;
+                        case 11: confirmExit(); break;
                     }
                 }).show();
     }
