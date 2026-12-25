@@ -206,7 +206,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             surface = new GLSurfaceView(this);
             surface.setEGLContextClientVersion(2);
             surface.setPreserveEGLContextOnPause(true);
-            video = new DraSticVideo(frames, () -> running);
+            video = new DraSticVideo(frames, () -> running && !exitRequested);
             surface.setRenderer(video);
             surface.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(SurfaceHolder holder) {
@@ -348,12 +348,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     @Override protected void onDestroy() {
-        synchronized (frames) {
-            if (running && !exitRequested) {
-                exitRequested = true;
-                DraSticJNI.quitSystem();
-            }
-        }
+        stopEngine();
         if (relay != null) relay.interrupt();
         super.onDestroy();
     }
@@ -368,8 +363,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         new AlertDialog.Builder(this).setTitle(tr("Thoát game?"))
                 .setMessage(tr("Nhớ lưu tiến trình trong game trước khi thoát."))
                 .setNegativeButton(tr("Chơi tiếp"), null).setPositiveButton(tr("Thoát"), (dialog, button) -> {
-                    exitRequested = true;
-                    DraSticJNI.quitSystem();
+                    stopEngine();
                 }).show();
     }
 
@@ -392,9 +386,18 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             saveBeforeReset = null;
         }
         resetRequested = true;
-        exitRequested = true;
         screens.clearControls();
-        DraSticJNI.quitSystem();
+        stopEngine();
+    }
+
+    // The core frees its screen buffers and their mutex while it quits. Holding the frame lock here
+    // makes sure that no frame is being drawn, and exitRequested keeps the renderer away from then on.
+    private void stopEngine() {
+        synchronized (frames) {
+            if (!running || exitRequested) return;
+            exitRequested = true;
+            DraSticJNI.quitSystem();
+        }
     }
 
     /** Runs on the engine thread after the core has written its battery file. */
