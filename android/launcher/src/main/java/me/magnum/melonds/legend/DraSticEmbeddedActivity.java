@@ -374,7 +374,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void confirmReset() {
-        String message = tr("Game sẽ khởi động lại từ đầu. Phần chưa lưu trong game sẽ mất.");
+        String message = tr("Game sẽ khởi động lại như khi tắt bật máy DS. Save trong game vẫn còn, phần chưa lưu sẽ mất.");
         if (savestatesBlocked()) message += "\n\n" + tr("Bạn cũng sẽ rời phiên online.");
         new AlertDialog.Builder(this).setTitle(tr("Reset game?")).setMessage(message)
                 .setNegativeButton(tr("Chơi tiếp"), null)

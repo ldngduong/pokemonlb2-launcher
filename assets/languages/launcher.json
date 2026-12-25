@@ -266,7 +266,7 @@
   "Reset": ["Reset", "Reiniciar"],
   "Reset game": ["Reset game", "Reiniciar juego"],
   "Reset game?": ["Reset the game?", "¿Reiniciar el juego?"],
-  "Game sẽ khởi động lại từ đầu. Phần chưa lưu trong game sẽ mất.": ["The game will start again from the beginning. Anything not saved in the game will be lost.", "El juego se iniciará de nuevo. Se perderá lo que no hayas guardado en el juego."],
+  "Game sẽ khởi động lại như khi tắt bật máy DS. Save trong game vẫn còn, phần chưa lưu sẽ mất.": ["The game will restart, like turning the DS off and on. Your in-game save is kept. Anything you have not saved will be lost.", "El juego se reiniciará, como al apagar y encender la DS. Tu partida guardada se conserva. Se perderá lo que no hayas guardado."],
   "Bạn cũng sẽ rời phiên online.": ["You will also leave the online session.", "También saldrás de la sesión en línea."],
   "Thoát về launcher": ["Exit to launcher", "Volver al launcher"],
   "Tự ẩn khi dùng tay cầm": ["Hide when a controller is used", "Ocultar al usar un mando"],
