@@ -76,7 +76,11 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     // DS hardware order -> DraStic JNI order (Up, Down, Left, Right, A, B, X, Y, L, R, Start, Select).
     private static final int[] NATIVE_BITS = {4, 5, 11, 10, 3, 2, 0, 1, 9, 8, 6, 7};
     private volatile boolean running;
-    private boolean exitRequested;
+    private volatile boolean exitRequested;
+    private volatile boolean resetRequested;
+    private boolean resetReady;
+    private boolean resumed;
+    private byte[] saveBeforeReset;
     private EmbeddedRelay relay;
     private final Object frames = new Object();
     private long config = RAW_SAVE | SOUND | 32L | DEFAULT_AUDIO_LATENCY | (4L << 16);
@@ -158,7 +162,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             fastForwardFps = 180;
             config |= 3L << 12;
         }
-        if (getIntent().getBooleanExtra(DraSticSession.AUTO_FAST_FORWARD, false)) config |= FAST_FORWARD;
+        boolean afterReset = state != null;
+        boolean fast = getIntent().getBooleanExtra(DraSticSession.AUTO_FAST_FORWARD, false);
+        if (afterReset) fast = state.getBoolean("fast_forward", fast);
+        if (fast) config |= FAST_FORWARD;
         boolean online = getIntent().getBooleanExtra(DraSticSession.ONLINE, false);
         if (online) config |= LUA_ENABLED;
         File root = DraSticSession.dataDirectory(this);
@@ -185,7 +192,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             if (online) {
                 relay = new EmbeddedRelay(root);
                 relay.start();
-            } else {
+            } else if (!afterReset) {
                 Toast.makeText(this, tr("ROM này chơi offline. Bản tương thích DraStic cần thiết để chơi online."), Toast.LENGTH_LONG).show();
             }
             final long startupConfig = config;
@@ -234,8 +241,14 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     if (battery != null) battery.stop();
                 }
                 if (relay != null) relay.interrupt();
+                if (resetRequested) finishReset();
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    if (resetRequested) {
+                        resetReady = true;
+                        if (resumed) restartGame();
+                        return;
+                    }
                     if (exitRequested || result) finish();
                     else showError(tr("Không mở được ROM bằng DraStic."));
                 });
@@ -271,6 +284,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     @Override protected void onPause() {
+        resumed = false;
         if (inputManager != null) inputManager.unregisterInputDeviceListener(this);
         if (running) {
             pad = 0;
@@ -286,6 +300,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (resetReady) { restartGame(); return; }
         if (surface != null) surface.onResume();
         if (inputManager != null && screens != null) {
             inputManager.registerInputDeviceListener(this, null);
@@ -357,6 +373,67 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 }).show();
     }
 
+    private void confirmReset() {
+        String message = tr("Game sẽ khởi động lại từ đầu. Phần chưa lưu trong game sẽ mất.");
+        if (savestatesBlocked()) message += "\n\n" + tr("Bạn cũng sẽ rời phiên online.");
+        new AlertDialog.Builder(this).setTitle(tr("Reset game?")).setMessage(message)
+                .setNegativeButton(tr("Chơi tiếp"), null)
+                .setPositiveButton(tr("Reset"), (dialog, button) -> resetGame()).show();
+    }
+
+    // Close the engine completely and open it again. This flushes the battery file the same way
+    // leaving the game does, and gives the network adapter a new session.
+    private void resetGame() {
+        if (!running || exitRequested || stateInProgress) return;
+        try {
+            saveBeforeReset = DraSticGameFiles.readWorkingSave(
+                    new FileInputStream(DraSticSession.workingSave(this, false)));
+        } catch (IOException noCompleteSave) {
+            saveBeforeReset = null;
+        }
+        resetRequested = true;
+        exitRequested = true;
+        screens.clearControls();
+        DraSticJNI.quitSystem();
+    }
+
+    /** Runs on the engine thread after the core has written its battery file. */
+    private void finishReset() {
+        File working = DraSticSession.workingSave(this, false);
+        try {
+            // A reset in the middle of an in-game save must not leave a half-written file.
+            if (saveBeforeReset != null) {
+                try {
+                    DraSticGameFiles.readWorkingSave(new FileInputStream(working));
+                } catch (IOException incomplete) {
+                    Log.w("EmbeddedDraStic", "Incomplete save discarded by reset", incomplete);
+                    DraSticGameFiles.writeSave(working, saveBeforeReset);
+                }
+            }
+            // The next session reuses the same mailbox files.
+            if (relay != null) relay.join(4000);
+        } catch (IOException failure) {
+            Log.e("EmbeddedDraStic", "Could not restore the save after reset", failure);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void restartGame() {
+        resetReady = false;
+        try {
+            DraSticSession.awaitEngine();
+            recreate();
+        } catch (IOException failure) {
+            showError(failure.getLocalizedMessage());
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("fast_forward", (config & FAST_FORWARD) != 0);
+    }
+
     private void showGameMenu() {
         if (stateInProgress) return;
         new AlertDialog.Builder(this).setTitle(tr("Menu"))
@@ -364,7 +441,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         soundEnabled ? tr("Tiếng game · Bật") : tr("Tiếng game · Tắt"),
                         tr("Nút cảm ứng"), tr("Bố cục màn ngang"), tr("Bố cục màn dọc"), tr("Giao diện"),
                         useJoystick ? tr("Di chuyển · Joystick") : tr("Di chuyển · Mũi tên"),
-                        tr("Thoát về launcher")}, (dialog, choice) -> {
+                        tr("Reset game"), tr("Thoát về launcher")}, (dialog, choice) -> {
                     switch (choice) {
                         case 0: chooseSavestate(true); break;
                         case 1: chooseSavestate(false); break;
@@ -374,7 +451,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         case 5: choosePortraitLayout(); break;
                         case 6: chooseShellColor(); break;
                         case 7: chooseDirectionControl(); break;
-                        case 8: confirmExit(); break;
+                        case 8: confirmReset(); break;
+                        case 9: confirmExit(); break;
                     }
                 }).show();
     }
