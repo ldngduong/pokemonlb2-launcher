@@ -165,7 +165,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         largeLandscapeControls = getPreferences(MODE_PRIVATE).getBoolean("large_landscape_controls", false);
         alwaysShowTouchControls = getPreferences(MODE_PRIVATE).getBoolean("always_show_touch_controls", false);
         threaded3d = getPreferences(MODE_PRIVATE).getBoolean("threaded_3d", false);
-        showFrameRate = getPreferences(MODE_PRIVATE).getBoolean("show_frame_rate", getPackageName().endsWith(".qa"));
+        showFrameRate = getPreferences(MODE_PRIVATE).getBoolean("show_frame_rate", false);
         if (threaded3d) config |= THREADED_3D;
         shellColor = ShellColor.KYUREM;
         for (ShellColor color : ShellColor.values()) {
@@ -254,7 +254,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             setContentView(game);
             ViewCompat.requestApplyInsets(game);
             screens.post(this::updatePresentationRate);
-            frameCounter.start();
+            // The counter only runs for players who use one of its two features.
+            if (showFrameRate || threaded3d) frameCounter.start();
             DraSticSession.startEngine(new Thread(() -> {
                 if (battery != null) battery.start();
                 boolean result;
@@ -345,7 +346,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     private void checkFrames() {
-        if (!resumed || !running || exitRequested) return;
+        if (!resumed || exitRequested) return;
         int[] measured = frameCounter.measure();
         if (frameRate != null) {
             frameRate.setVisibility(showFrameRate && measured != null ? View.VISIBLE : View.GONE);
@@ -390,6 +391,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private void toggleFrameRate() {
         showFrameRate = !showFrameRate;
         getPreferences(MODE_PRIVATE).edit().putBoolean("show_frame_rate", showFrameRate).apply();
+        if (showFrameRate && running && !exitRequested) frameCounter.start();
         if (!showFrameRate && frameRate != null) frameRate.setVisibility(View.GONE);
     }
 

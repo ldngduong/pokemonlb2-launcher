@@ -18,7 +18,7 @@ import certifi
 from launcher_language import tr
 
 
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.0.14"
 LAUNCHER_REPO = "ldngduong/pokemonlb2-launcher"
 LAUNCHER_API = f"https://api.github.com/repos/{LAUNCHER_REPO}/releases/latest"
 WINDOWS_ASSET = "PokemonLegendBlack2-Windows.exe"

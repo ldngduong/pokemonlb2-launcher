@@ -18,6 +18,7 @@ final class DraSticFrames {
     private long measuredFrom;
 
     void start() {
+        if (worker != null || stopped) return;
         worker = new Thread(() -> {
             try {
                 Thread.sleep(START_DELAY);
