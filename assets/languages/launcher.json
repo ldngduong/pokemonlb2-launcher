@@ -346,5 +346,18 @@
   "Game bị đứng hình": ["The game is frozen", "El juego se ha congelado"],
   "Có thể do 3D đa luồng. Launcher sẽ tắt chế độ này và mở lại. Save trong game vẫn còn, phần chưa lưu sẽ mất.": ["Threaded 3D may be the cause. The launcher will turn it off and reopen. Your in-game save is kept, anything not saved is lost.", "Puede deberse al 3D multihilo. El launcher lo desactivará y se reabrirá. Tu partida guardada se conserva; lo no guardado se perderá."],
   "Chờ thêm": ["Keep waiting", "Seguir esperando"],
-  "Mở lại": ["Reopen", "Reabrir"]
+  "Mở lại": ["Reopen", "Reabrir"],
+  "Chỉnh vị trí nút": ["Move and resize buttons", "Mover y cambiar botones"],
+  "Nút đang ẩn vì bạn dùng tay cầm. Chọn Nút cảm ứng · Luôn hiện để chỉnh.": ["The buttons are hidden while you use a controller. Choose Touch buttons · Always show to edit them.", "Los botones están ocultos mientras usas un mando. Elige Botones táctiles · Mostrar siempre para editarlos."],
+  "Thu nhỏ nút": ["Make the button smaller", "Reducir el botón"],
+  "Phóng to nút": ["Make the button larger", "Ampliar el botón"],
+  "Đặt lại": ["Reset", "Restablecer"],
+  "Xong": ["Done", "Listo"],
+  "Đặt lại vị trí nút?": ["Reset the buttons?", "¿Restablecer los botones?"],
+  "Các nút của dạng màn này trở về vị trí và cỡ mặc định.": ["The buttons of this screen layout go back to their standard places and sizes.", "Los botones de esta disposición vuelven a su lugar y tamaño originales."],
+  "Kéo nút để đổi chỗ. Chạm nút rồi bấm − + để đổi cỡ.": ["Drag a button to move it. Tap it, then − + to resize.", "Arrastra un botón para moverlo. Tócalo y usa − + para cambiar el tamaño."],
+  "Nút di chuyển": ["Direction pad", "Cruceta"],
+  "Tăng tốc": ["Fast forward", "Avance rápido"],
+  "Chạm vào nút cần đổi cỡ trước.": ["Tap the button you want to resize first.", "Toca primero el botón que quieres cambiar."],
+  "Hết chỗ để phóng to.": ["No room to make it larger.", "No hay espacio para ampliarlo."]
 }

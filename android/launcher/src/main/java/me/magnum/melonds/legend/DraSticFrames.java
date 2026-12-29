@@ -4,7 +4,8 @@ import com.dsemu.drastic.DraSticJNI;
 
 /** Counts the frames the DraStic core finishes. waitScreen returns each time the core completes a DS screen. */
 final class DraSticFrames {
-    // Both screens of one frame are signalled together. Fast forward leaves more than 5 ms between frames.
+    // Both screens of one frame are signalled together. Fast forward at 4x leaves more than 4 ms between frames.
+    // Without a limit the count stops at 400 frames per second.
     private static final long SAME_FRAME = 2_500_000L;
     // The core creates its screen lock while the game opens.
     private static final long START_DELAY = 3000;

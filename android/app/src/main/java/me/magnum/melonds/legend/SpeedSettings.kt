@@ -8,8 +8,12 @@ enum class FastForwardSpeed(
     val prefValue: String,
     val label: String,
 ) {
+    SPEED_1_5X("1.5", "1.5×"),
     SPEED_2X("2", "2×"),
     SPEED_3X("3", "3×"),
+    SPEED_4X("4", "4×"),
+    /** No limit in both cores. */
+    MAX("-1", "Max"),
 }
 
 object SpeedSettings {

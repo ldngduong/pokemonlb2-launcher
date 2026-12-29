@@ -44,6 +44,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.core.graphics.Insets;
@@ -91,6 +92,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private EmbeddedRelay relay;
     private final Object frames = new Object();
     private long config = RAW_SAVE | SOUND | 32L | DEFAULT_AUDIO_LATENCY | (4L << 16);
+    private static final int UNLIMITED = 0;
     private int fastForwardFps;
     private Screens screens;
     private GLSurfaceView surface;
@@ -115,6 +117,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     private boolean showFrameRate;
     private boolean freezeReported;
     private TextView frameRate;
+    private LinearLayout layoutTools;
+    private TextView layoutTitle;
     private File savestateDir;
 
     private enum ShellColor {
@@ -172,13 +176,17 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             if (color.name().equals(storedColor)) shellColor = color;
         }
         String speed = getIntent().getStringExtra(DraSticSession.SPEED);
-        if ("2".equals(speed)) {
-            fastForwardFps = 120;
-            config |= 2L << 12;
-        } else {
-            fastForwardFps = 180;
-            config |= 3L << 12;
+        // Index of the core's own speed table: 1.5x, 2x, 3x, 4x and 600 fps. From 5x up the core never waits,
+        // so the last one runs as fast as the device can.
+        long step;
+        switch (speed == null ? "" : speed) {
+            case "1.5": step = 1; fastForwardFps = 90; break;
+            case "2": step = 2; fastForwardFps = 120; break;
+            case "4": step = 4; fastForwardFps = 240; break;
+            case "-1": step = 5; fastForwardFps = UNLIMITED; break;
+            default: step = 3; fastForwardFps = 180;
         }
+        config |= step << 12;
         boolean afterReset = state != null;
         boolean fast = getIntent().getBooleanExtra(DraSticSession.AUTO_FAST_FORWARD, false);
         if (afterReset) fast = state.getBoolean("fast_forward", fast);
@@ -244,6 +252,9 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             frameRate.setVisibility(View.GONE);
             game.addView(frameRate, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+            layoutTools = createLayoutTools();
+            game.addView(layoutTools, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START));
             ViewCompat.setOnApplyWindowInsetsListener(game, (view, insets) -> {
                 screens.setSafeArea(insets.getInsets(WindowInsetsCompat.Type.displayCutout()
                         | WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.mandatorySystemGestures()),
@@ -437,6 +448,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
     }
 
     @Override public void onBackPressed() {
+        if (screens != null && screens.editing) { screens.stopEditing(); return; }
         if (!running) { finish(); return; }
         if (exitRequested) return;
         showGameMenu();
@@ -523,10 +535,12 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
     private void showGameMenu() {
         if (stateInProgress) return;
+        if (screens.editing) screens.stopEditing();
         new AlertDialog.Builder(this).setTitle(tr("Menu"))
                 .setItems(new String[]{tr("Lưu trạng thái"), tr("Tải trạng thái"),
                         soundEnabled ? tr("Tiếng game · Bật") : tr("Tiếng game · Tắt"),
                         tr("Nút cảm ứng"), tr("Bố cục màn ngang"), tr("Bố cục màn dọc"), tr("Giao diện"),
+                        tr("Chỉnh vị trí nút"),
                         useJoystick ? tr("Di chuyển · Joystick") : tr("Di chuyển · Mũi tên"),
                         threaded3d ? tr("3D đa luồng · Bật") : tr("3D đa luồng · Tắt"),
                         showFrameRate ? tr("Số khung hình · Hiện") : tr("Số khung hình · Ẩn"),
@@ -539,13 +553,98 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                         case 4: chooseLandscapeLayout(); break;
                         case 5: choosePortraitLayout(); break;
                         case 6: chooseShellColor(); break;
-                        case 7: chooseDirectionControl(); break;
-                        case 8: toggleThreaded3d(); break;
-                        case 9: toggleFrameRate(); break;
-                        case 10: confirmReset(); break;
-                        case 11: confirmExit(); break;
+                        case 7: editControls(); break;
+                        case 8: chooseDirectionControl(); break;
+                        case 9: toggleThreaded3d(); break;
+                        case 10: toggleFrameRate(); break;
+                        case 11: confirmReset(); break;
+                        case 12: confirmExit(); break;
                     }
                 }).show();
+    }
+
+    private void editControls() {
+        if (screens.startEditing()) return;
+        Toast.makeText(this, tr("Nút đang ẩn vì bạn dùng tay cầm. Chọn Nút cảm ứng · Luôn hiện để chỉnh."),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private LinearLayout createLayoutTools() {
+        float density = getResources().getDisplayMetrics().density;
+        int space = Math.round(6 * density);
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.VERTICAL);
+        tools.setGravity(Gravity.CENTER_HORIZONTAL);
+        tools.setPadding(space, space, space, space);
+        tools.setVisibility(View.GONE);
+        GradientDrawable panel = new GradientDrawable();
+        panel.setCornerRadius(12 * density);
+        panel.setColor(0xe609082b);
+        tools.setBackground(panel);
+        layoutTitle = new TextView(this);
+        layoutTitle.setTextColor(Color.WHITE);
+        layoutTitle.setTextSize(13);
+        layoutTitle.setGravity(Gravity.CENTER);
+        layoutTitle.setPadding(space, space, space, space);
+        tools.addView(layoutTitle);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        row.addView(layoutTool("−", tr("Thu nhỏ nút"), () -> screens.resizeSelected(-0.1f)));
+        row.addView(layoutTool("+", tr("Phóng to nút"), () -> screens.resizeSelected(0.1f)));
+        row.addView(layoutTool(tr("Đặt lại"), null, this::confirmControlReset));
+        row.addView(layoutTool(tr("Xong"), null, () -> screens.stopEditing()));
+        tools.addView(row);
+        // The panel can be dragged away when it covers the place for a button.
+        tools.setOnTouchListener(new View.OnTouchListener() {
+            private float x;
+            private float y;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    x = event.getRawX() - view.getX();
+                    y = event.getRawY() - view.getY();
+                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    placeLayoutTools(event.getRawX() - x, event.getRawY() - y);
+                }
+                return true;
+            }
+        });
+        return tools;
+    }
+
+    private TextView layoutTool(String label, String description, Runnable action) {
+        float density = getResources().getDisplayMetrics().density;
+        TextView button = new TextView(this);
+        button.setText(label);
+        if (description != null) button.setContentDescription(description);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(15);
+        button.setGravity(Gravity.CENTER);
+        button.setMinWidth(Math.round(44 * density));
+        button.setMinHeight(Math.round(40 * density));
+        button.setPadding(Math.round(10 * density), 0, Math.round(10 * density), 0);
+        GradientDrawable face = new GradientDrawable();
+        face.setCornerRadius(8 * density);
+        face.setColor(0xff3a3b46);
+        button.setBackground(face);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        place.setMargins(Math.round(3 * density), 0, Math.round(3 * density), 0);
+        button.setLayoutParams(place);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    private void placeLayoutTools(float x, float y) {
+        layoutTools.setX(Math.max(0, Math.min(x, screens.getWidth() - layoutTools.getWidth())));
+        layoutTools.setY(Math.max(0, Math.min(y, screens.getHeight() - layoutTools.getHeight())));
+    }
+
+    private void confirmControlReset() {
+        new AlertDialog.Builder(this).setTitle(tr("Đặt lại vị trí nút?"))
+                .setMessage(tr("Các nút của dạng màn này trở về vị trí và cỡ mặc định."))
+                .setNegativeButton(tr("Hủy"), null)
+                .setPositiveButton(tr("Đặt lại"), (dialog, button) -> screens.resetControls()).show();
     }
 
     private void chooseTouchControls() {
@@ -780,7 +879,12 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             if (sameResolution(mode, current)) rates[i] = mode.getRefreshRate();
         }
         int target = (config & FAST_FORWARD) == 0 ? 60 : fastForwardFps;
-        float requested = DisplayCadence.select(target, rates);
+        float requested = 0f;
+        if (target == UNLIMITED) {
+            for (float rate : rates) requested = Math.max(requested, rate);
+        } else {
+            requested = DisplayCadence.select(target, rates);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             Surface gameSurface = surface.getHolder().getSurface();
             if (gameSurface.isValid()) {
@@ -912,11 +1016,29 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private boolean controllerLayout;
         private boolean overlayControls;
         private boolean consoleLayout;
+        // Places chosen by the player. standard holds the bounds before they are applied.
+        private final RectF[] standard = new RectF[ControlLayout.FACE_BUTTONS + 1];
+        private final float[] scales = new float[ControlLayout.FACE_BUTTONS + 1];
+        private final RectF measured = new RectF();
+        private ControlLayout custom = new ControlLayout();
+        private String customKey = "";
+        private float standardFaceUnit;
+        private float padUnit;
+        private boolean editing;
+        private int selected = -1;
+        private int dragPointer = -1;
+        private float dragX;
+        private float dragY;
+        private float goodX;
+        private float goodY;
+        private float startX;
+        private float startY;
 
         Screens() {
             super(DraSticEmbeddedActivity.this);
             Arrays.fill(captured, -1);
             for (int i = 0; i < buttons.length; i++) buttons[i] = new RectF();
+            for (int i = 0; i < standard.length; i++) standard[i] = new RectF();
             paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             setContentDescription(tr("Hai màn hình Nintendo DS và bộ điều khiển cảm ứng"));
         }
@@ -942,6 +1064,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private void layoutControls(int w, int h) {
             boolean landscape = w > h;
             consoleLayout = landscape && largeLandscapeControls && !controllerLayout;
+            Arrays.fill(scales, 1f);
             if (!landscape || consoleLayout) {
                 w -= safeArea.left + safeArea.right;
                 h -= (consoleLayout ? displayCutout.top : safeArea.top) + safeArea.bottom;
@@ -1063,15 +1186,16 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
 
         private void placeDirectionPad(float x, float y) {
-            float half = unit * 1.6f;
+            padUnit = unit * scales[DIRECTION_PAD];
+            float half = padUnit * 1.6f;
             directionPad.set(x - half, y - half, x + half, y + half);
             makeCross(x, y);
-            crossCorners = new CornerPathEffect(unit * 0.13f);
-            float keyHalf = unit * 0.58f;
-            place(4, x + unit, y, keyHalf, keyHalf);
-            place(5, x - unit, y, keyHalf, keyHalf);
-            place(6, x, y - unit, keyHalf, keyHalf);
-            place(7, x, y + unit, keyHalf, keyHalf);
+            crossCorners = new CornerPathEffect(padUnit * 0.13f);
+            float keyHalf = padUnit * 0.58f;
+            place(4, x + padUnit, y, keyHalf, keyHalf);
+            place(5, x - padUnit, y, keyHalf, keyHalf);
+            place(6, x, y - padUnit, keyHalf, keyHalf);
+            place(7, x, y + padUnit, keyHalf, keyHalf);
         }
 
         private void placeFaceButtons(float x, float y) {
@@ -1097,8 +1221,377 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                     cross.offset(x, y);
                 }
             }
+            if (controllerLayout) stopEditing();
+            else applyCustomLayout();
             video.setScreens(upperScreen, lowerScreen);
             updatePalette();
+            if (editing) post(this::showLayoutTools);
+        }
+
+        /** Every screen arrangement keeps its own places. */
+        private String layoutKey() {
+            return consoleLayout ? "controls_landscape_equal" : overlayControls ? "controls_landscape_main"
+                    : fullPortraitTouchscreen ? "controls_portrait_equal" : "controls_portrait_main";
+        }
+
+        private void applyCustomLayout() {
+            standardFaceUnit = faceUnit;
+            for (int element : ControlLayout.ELEMENTS) standard[element].set(bounds(element));
+            String key = layoutKey();
+            if (!key.equals(customKey)) {
+                customKey = key;
+                custom = ControlLayout.parse(getPreferences(MODE_PRIVATE).getString(key, null));
+                selected = -1;
+            }
+            dragPointer = -1;
+            // On another display the controls can end up on top of each other. Smaller ones fit again.
+            for (float fit = 1f; fit > 0.55f; fit -= 0.1f) {
+                placeCustomControls(fit);
+                if (!customCovered()) return;
+            }
+            // Still no room: look for a free place for the ones in the way.
+            placeCustomControls(1f);
+            for (int element : ControlLayout.ELEMENTS) {
+                float[] place = custom.get(element);
+                if (place == null || !coversAnother(element)) continue;
+                RectF now = bounds(element);
+                float x = now.centerX();
+                float y = now.centerY();
+                for (float scale = place[2]; scale >= ControlLayout.MIN_SCALE - 0.001f; scale -= 0.1f) {
+                    float[] center = settle(element, x, y, scale, true);
+                    if (center == null) continue;
+                    move(element, center[0], center[1], scale);
+                    break;
+                }
+            }
+            if (!customCovered()) return;
+            // This display cannot hold the saved layout. It stays saved, but the standard one is shown.
+            for (int element : ControlLayout.ELEMENTS) {
+                move(element, standard[element].centerX(), standard[element].centerY(), 1f);
+            }
+        }
+
+        private boolean customCovered() {
+            for (int element : ControlLayout.ELEMENTS) {
+                if (custom.get(element) != null && coversAnother(element)) return true;
+            }
+            return false;
+        }
+
+        private void placeCustomControls(float fit) {
+            float[] area = controlArea();
+            for (int element : ControlLayout.ELEMENTS) {
+                float[] place = custom.get(element);
+                if (place == null) continue;
+                float x = area[0] + place[0] * (area[2] - area[0]);
+                float y = area[1] + place[1] * (area[3] - area[1]);
+                // A smaller display may lack the room for the chosen size. Then the size gives way, not the button.
+                for (float scale = Math.max(ControlLayout.MIN_SCALE, place[2] * fit); scale >= ControlLayout.MIN_SCALE - 0.001f; scale -= 0.1f) {
+                    float[] center = settle(element, x, y, scale);
+                    if (center == null) continue;
+                    move(element, center[0], center[1], scale);
+                    break;
+                }
+            }
+        }
+
+        private float[] controlArea() {
+            return new float[]{safeArea.left, consoleLayout ? displayCutout.top : safeArea.top,
+                    getWidth() - safeArea.right, getHeight() - safeArea.bottom};
+        }
+
+        private float[] settle(int element, float x, float y, float scale) {
+            return settle(element, x, y, scale, false);
+        }
+
+        private float[] settle(int element, float x, float y, float scale, boolean avoidControls) {
+            float[] upper = {upperScreen.left, upperScreen.top, upperScreen.right, upperScreen.bottom};
+            float[] lower = {lowerScreen.left, lowerScreen.top, lowerScreen.right, lowerScreen.bottom};
+            // With equal landscape screens every control may float over the game. Next to a large main screen only
+            // the direction pad does, as in the standard layout.
+            float[][] obstacles = consoleLayout ? new float[0][]
+                    : overlayControls && element == DIRECTION_PAD ? new float[][]{lower} : new float[][]{upper, lower};
+            if (avoidControls) {
+                int count = obstacles.length;
+                obstacles = Arrays.copyOf(obstacles, count + ControlLayout.ELEMENTS.length - 1);
+                for (int other : ControlLayout.ELEMENTS) {
+                    if (other == element) continue;
+                    RectF area = bounds(other);
+                    obstacles[count++] = new float[]{area.left, area.top, area.right, area.bottom};
+                }
+            }
+            RectF base = standard[element];
+            return ControlLayout.settle(x, y, base.width() * scale / 2, base.height() * scale / 2,
+                    controlArea(), obstacles);
+        }
+
+        private RectF bounds(int element) {
+            if (element == DIRECTION_PAD) return directionPad;
+            if (element != ControlLayout.FACE_BUTTONS) return buttons[element];
+            measured.set(buttons[11].left, buttons[10].top, buttons[0].right, buttons[1].bottom);
+            return measured;
+        }
+
+        private void move(int element, float x, float y, float scale) {
+            scales[element] = scale;
+            if (element == DIRECTION_PAD) {
+                placeDirectionPad(x, y);
+            } else if (element == ControlLayout.FACE_BUTTONS) {
+                faceUnit = standardFaceUnit * scale;
+                placeFaceButtons(x, y);
+            } else {
+                place(element, x, y, standard[element].width() * scale / 2, standard[element].height() * scale / 2);
+            }
+        }
+
+        private void remember(int element) {
+            float[] area = controlArea();
+            RectF place = bounds(element);
+            custom.set(element, clampPart((place.centerX() - area[0]) / (area[2] - area[0])),
+                    clampPart((place.centerY() - area[1]) / (area[3] - area[1])), scales[element]);
+            getPreferences(MODE_PRIVATE).edit().putString(customKey, custom.store()).apply();
+        }
+
+        private float clampPart(float part) { return Math.max(0f, Math.min(1f, part)); }
+
+        /** The separate touch areas of a control, so that the empty corners of a pad stay usable. */
+        private RectF[] touchAreas(int element) {
+            if (element == ControlLayout.FACE_BUTTONS) {
+                return new RectF[]{buttons[0], buttons[1], buttons[10], buttons[11]};
+            }
+            if (element != DIRECTION_PAD) return new RectF[]{buttons[element]};
+            float x = directionPad.centerX();
+            float y = directionPad.centerY();
+            if (useJoystick) {
+                // Three rectangles inside the drawn disc.
+                float radius = padUnit * 1.4f;
+                float narrow = radius * 0.38f;
+                float middle = radius * 0.7f;
+                return new RectF[]{new RectF(x - radius, y - narrow, x + radius, y + narrow),
+                        new RectF(x - middle, y - middle, x + middle, y + middle),
+                        new RectF(x - narrow, y - radius, x + narrow, y + radius)};
+            }
+            float neck = padUnit * 0.65f;
+            return new RectF[]{new RectF(x - neck, directionPad.top, x + neck, directionPad.bottom),
+                    new RectF(directionPad.left, y - neck, directionPad.right, y + neck)};
+        }
+
+        private boolean coversAnother(int element) {
+            for (int other : ControlLayout.ELEMENTS) {
+                if (other == element) continue;
+                for (RectF mine : touchAreas(element)) {
+                    for (RectF theirs : touchAreas(other)) {
+                        // Controls may touch each other.
+                        if (mine.left + 1 < theirs.right && theirs.left + 1 < mine.right
+                                && mine.top + 1 < theirs.bottom && theirs.top + 1 < mine.bottom) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        boolean startEditing() {
+            if (controllerLayout) return false;
+            clearControls();
+            editing = true;
+            selected = -1;
+            dragPointer = -1;
+            post(this::showLayoutTools);
+            invalidate();
+            return true;
+        }
+
+        void stopEditing() {
+            if (!editing) return;
+            cancelDrag();
+            editing = false;
+            selected = -1;
+            layoutTools.setVisibility(GONE);
+            clearControls();
+        }
+
+        void resetControls() {
+            custom = new ControlLayout();
+            getPreferences(MODE_PRIVATE).edit().remove(customKey).apply();
+            selected = -1;
+            layoutControls(getWidth(), getHeight());
+        }
+
+        private void showLayoutTools() {
+            if (!editing) return;
+            updateLayoutTitle();
+            layoutTools.setVisibility(VISIBLE);
+            layoutTools.measure(MeasureSpec.makeMeasureSpec(getWidth(), MeasureSpec.AT_MOST),
+                    MeasureSpec.makeMeasureSpec(getHeight(), MeasureSpec.AT_MOST));
+            layoutTools.post(() -> placeLayoutTools(upperScreen.exactCenterX() - layoutTools.getWidth() / 2f,
+                    upperScreen.exactCenterY() - layoutTools.getHeight() / 2f));
+        }
+
+        private void updateLayoutTitle() {
+            if (selected == -1) {
+                layoutTitle.setText(tr("Kéo nút để đổi chỗ. Chạm nút rồi bấm − + để đổi cỡ."));
+                return;
+            }
+            String name;
+            switch (selected) {
+                case DIRECTION_PAD: name = tr("Nút di chuyển"); break;
+                case ControlLayout.FACE_BUTTONS: name = "A B X Y"; break;
+                case SPEED_BUTTON: name = tr("Tăng tốc"); break;
+                case MENU_BUTTON: name = tr("Menu"); break;
+                default: name = LABELS[selected];
+            }
+            layoutTitle.setText(name + " · " + Math.round(scales[selected] * 100) + "%");
+        }
+
+        void resizeSelected(float change) {
+            if (!editing || selected == -1) {
+                Toast.makeText(DraSticEmbeddedActivity.this, tr("Chạm vào nút cần đổi cỡ trước."), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            cancelDrag();
+            RectF now = bounds(selected);
+            float x = now.centerX();
+            float y = now.centerY();
+            float before = scales[selected];
+            float scale = Math.round((before + change) * 10) / 10f;
+            if (scale < ControlLayout.MIN_SCALE - 0.01f || scale > ControlLayout.MAX_SCALE + 0.01f) return;
+            float[] center = settle(selected, x, y, scale);
+            if (center != null) move(selected, center[0], center[1], scale);
+            if (center != null && change > 0 && coversAnother(selected)) {
+                // Growing into a neighbour: step aside when there is room.
+                center = settle(selected, x, y, scale, true);
+                if (center != null) move(selected, center[0], center[1], scale);
+            }
+            if (center == null || change > 0 && coversAnother(selected)) {
+                move(selected, x, y, before);
+                updatePalette();
+                Toast.makeText(DraSticEmbeddedActivity.this, tr("Hết chỗ để phóng to."), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            remember(selected);
+            updateLayoutTitle();
+            updatePalette();
+        }
+
+        private void cancelDrag() {
+            if (dragPointer == -1) return;
+            dragPointer = -1;
+            move(selected, goodX, goodY, scales[selected]);
+            updatePalette();
+        }
+
+        private void editTouch(MotionEvent event) {
+            int action = event.getActionMasked();
+            float x = event.getX(event.getActionIndex());
+            float y = event.getY(event.getActionIndex());
+            if (action == MotionEvent.ACTION_DOWN) {
+                selected = elementAt(x, y);
+                if (selected != -1) {
+                    dragPointer = event.getPointerId(0);
+                    goodX = startX = bounds(selected).centerX();
+                    goodY = startY = bounds(selected).centerY();
+                    dragX = goodX - x;
+                    dragY = goodY - y;
+                }
+                updateLayoutTitle();
+                invalidate();
+            } else if (action == MotionEvent.ACTION_MOVE && dragPointer != -1) {
+                int index = event.findPointerIndex(dragPointer);
+                if (index >= 0) dragTo(event.getX(index) + dragX, event.getY(index) + dragY);
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                cancelDrag();
+            } else if (dragPointer != -1 && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                    && event.getPointerId(event.getActionIndex()) == dragPointer) {
+                dragTo(x + dragX, y + dragY);
+                if (coversAnother(selected) && swapWith(elementUnder(selected))) {
+                    dragPointer = -1;
+                    return;
+                }
+                boolean moved = goodX != startX || goodY != startY;
+                // A control dropped on another one goes back to the last free place on its way.
+                cancelDrag();
+                if (moved) remember(selected);
+            }
+        }
+
+        private void dragTo(float x, float y) {
+            float[] center = settle(selected, x, y, scales[selected]);
+            if (center == null) return;
+            move(selected, center[0], center[1], scales[selected]);
+            if (!coversAnother(selected)) {
+                goodX = center[0];
+                goodY = center[1];
+            }
+            updatePalette();
+        }
+
+        /** The control below the dragged one, when it was dropped close to its middle. */
+        private int elementUnder(int element) {
+            RectF own = bounds(element);
+            float x = own.centerX();
+            float y = own.centerY();
+            for (int other : ControlLayout.ELEMENTS) {
+                RectF area = bounds(other);
+                if (other != element && Math.hypot(x - area.centerX(), y - area.centerY())
+                        < Math.max(area.width(), area.height()) / 2) return other;
+            }
+            return -1;
+        }
+
+        /** Lets the dragged control and the one it was dropped on change places, when both fit there. */
+        private boolean swapWith(int other) {
+            if (other == -1) return false;
+            RectF area = bounds(other);
+            float otherX = area.centerX();
+            float otherY = area.centerY();
+            float[] mine = settle(selected, otherX, otherY, scales[selected]);
+            float[] theirs = settle(other, startX, startY, scales[other]);
+            if (mine == null || theirs == null) return false;
+            move(selected, mine[0], mine[1], scales[selected]);
+            move(other, theirs[0], theirs[1], scales[other]);
+            if (coversAnother(selected) || coversAnother(other)) {
+                move(other, otherX, otherY, scales[other]);
+                return false;
+            }
+            remember(other);
+            remember(selected);
+            updatePalette();
+            return true;
+        }
+
+        private int elementAt(float x, float y) {
+            float slop = 8 * getResources().getDisplayMetrics().density;
+            int closest = -1;
+            float best = Float.POSITIVE_INFINITY;
+            for (int element : ControlLayout.ELEMENTS) {
+                RectF area = bounds(element);
+                if (x < area.left - slop || x > area.right + slop || y < area.top - slop || y > area.bottom + slop) continue;
+                float distance = (float) Math.hypot(x - area.centerX(), y - area.centerY()) / Math.max(area.width(), area.height());
+                if (distance < best) {
+                    best = distance;
+                    closest = element;
+                }
+            }
+            return closest;
+        }
+
+        private void drawEditOutlines(Canvas canvas) {
+            float density = getResources().getDisplayMetrics().density;
+            paint.setStyle(Paint.Style.STROKE);
+            for (int element : ControlLayout.ELEMENTS) {
+                boolean chosen = element == selected;
+                paint.setStrokeWidth((chosen ? 2.5f : 1f) * density);
+                paint.setColor(chosen ? coversAnother(element) ? 0xffff5252 : 0xffffd54f : 0xb0ffffff);
+                bezel.set(bounds(element));
+                bezel.inset(-2 * density, -2 * density);
+                canvas.drawRoundRect(bezel, 6 * density, 6 * density, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        private boolean overScreen(RectF control) {
+            return control.intersects(upperScreen.left, upperScreen.top, upperScreen.right, upperScreen.bottom)
+                    || control.intersects(lowerScreen.left, lowerScreen.top, lowerScreen.right, lowerScreen.bottom);
         }
 
         private void layoutControllerMenu() {
@@ -1243,8 +1736,8 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
 
         private void makeCross(float x, float y) {
-            float arm = unit * 1.6f;
-            float neck = unit * 0.55f;
+            float arm = padUnit * 1.6f;
+            float neck = padUnit * 0.55f;
             cross.reset();
             cross.moveTo(x - neck, y - arm);
             cross.lineTo(x + neck, y - arm);
@@ -1306,6 +1799,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
             drawButton(canvas, 9, LABELS[9], pressed(9), false);
             drawButton(canvas, SPEED_BUTTON, null, pressed(SPEED_BUTTON), false);
             drawButton(canvas, MENU_BUTTON, null, pressed(MENU_BUTTON), false);
+            if (editing) drawEditOutlines(canvas);
         }
 
         private boolean pressed(int key) {
@@ -1344,17 +1838,18 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
 
         private void drawDirections(Canvas canvas) {
+            boolean floating = overlayControls || overScreen(directionPad);
             paint.setPathEffect(crossCorners);
             paint.setColor(MATTE);
-            if (overlayControls) paint.setAlpha(76);
-            applyKeyShadow(overlayControls);
-            if (consoleLayout) paint.setShader(consoleDirectionFace);
+            if (floating) paint.setAlpha(76);
+            applyKeyShadow(floating);
+            if (consoleLayout && !floating) paint.setShader(consoleDirectionFace);
             canvas.drawPath(cross, paint);
             paint.setShader(null);
             paint.clearShadowLayer();
-            if (consoleLayout) {
+            if (consoleLayout && !floating) {
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(unit * 0.026f);
+                paint.setStrokeWidth(padUnit * 0.026f);
                 paint.setColor(INK);
                 canvas.drawPath(cross, paint);
                 paint.setStyle(Paint.Style.FILL);
@@ -1364,19 +1859,19 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 RectF direction = buttons[key];
                 float x = direction.centerX();
                 float y = direction.centerY();
-                float line = unit * 0.24f;
+                float line = padUnit * 0.24f;
                 boolean active = pressed(key) || (hoveredDirections & (1 << key)) != 0;
                 if (active) {
                     canvas.save();
                     canvas.clipPath(cross);
                     paint.setColor(shellColor.accent);
-                    if (overlayControls) paint.setAlpha(140);
+                    if (floating) paint.setAlpha(140);
                     canvas.drawRect(direction, paint);
                     canvas.restore();
                 }
                 paint.setColor(active ? textOn(shellColor.accent) : TEXT);
-                if (overlayControls && !active) paint.setAlpha(176);
-                paint.setStrokeWidth(unit * 0.062f);
+                if (floating && !active) paint.setAlpha(176);
+                paint.setStrokeWidth(padUnit * 0.062f);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 if (key <= 5) canvas.drawLine(x - line, y, x + line, y, paint);
                 else canvas.drawLine(x, y - line, x, y + line, paint);
@@ -1384,34 +1879,36 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         }
 
         private void drawJoystick(Canvas canvas) {
+            boolean floating = overlayControls || overScreen(directionPad);
             float x = directionPad.centerX();
             float y = directionPad.centerY();
             paint.setColor(MATTE);
-            if (overlayControls) paint.setAlpha(76);
-            applyKeyShadow(overlayControls);
-            if (consoleLayout) paint.setShader(consoleDirectionFace);
-            canvas.drawCircle(x, y, unit * 1.44f, paint);
+            if (floating) paint.setAlpha(76);
+            applyKeyShadow(floating);
+            if (consoleLayout && !floating) paint.setShader(consoleDirectionFace);
+            canvas.drawCircle(x, y, padUnit * 1.44f, paint);
             paint.setShader(null);
             paint.clearShadowLayer();
             boolean moved = (virtualPad & 0xf0) != 0;
             paint.setColor(moved ? shellColor.accent : TEXT);
-            if (overlayControls) paint.setAlpha(moved ? 140 : 85);
-            canvas.drawCircle(x + stickX, y + stickY, unit * 0.72f, paint);
+            if (floating) paint.setAlpha(moved ? 140 : 85);
+            canvas.drawCircle(x + stickX, y + stickY, padUnit * 0.72f, paint);
         }
 
         private void drawButton(Canvas canvas, int id, String label, boolean active, boolean round) {
             RectF bounds = buttons[id];
             float radius = bounds.height() * (round ? 0.5f : 0.34f);
             boolean highlighted = active || hovered == id;
-            boolean translucent = (overlayControls && round)
+            boolean floating = consoleLayout && overScreen(bounds);
+            boolean translucent = (overlayControls && round) || floating
                     || (controllerLayout && id == MENU_BUTTON && bounds.intersects(
                             upperScreen.left, upperScreen.top, upperScreen.right, upperScreen.bottom));
-            paint.setColor(consoleLayout ? INK : highlighted ? shellColor.accent : MATTE);
+            paint.setColor(consoleLayout && !floating ? INK : highlighted ? shellColor.accent : MATTE);
             if (translucent) paint.setAlpha(highlighted ? 140 : 76);
             applyKeyShadow(translucent);
             drawCap(canvas, id, bounds, radius);
             paint.clearShadowLayer();
-            if (consoleLayout) {
+            if (consoleLayout && !floating) {
                 float inset = unit * 0.045f;
                 buttonFace.set(bounds);
                 buttonFace.inset(inset, inset);
@@ -1426,7 +1923,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 return;
             }
             float textSize = Math.min(bounds.height() * 0.49f, bounds.width() / (label.length() * 0.64f));
-            if (consoleLayout && (id == 8 || id == 9)) textSize = Math.min(textSize, unit * 0.62f);
+            if (consoleLayout && (id == 8 || id == 9)) textSize = Math.min(textSize, unit * 0.62f * scales[id]);
             paint.setTextSize(textSize);
             canvas.drawText(label, bounds.centerX(), bounds.centerY()
                     - (paint.ascent() + paint.descent()) / 2, paint);
@@ -1512,6 +2009,10 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (!running) return true;
+            if (editing) {
+                editTouch(event);
+                return true;
+            }
             int action = event.getActionMasked();
             int changed = event.getActionIndex();
             if (action == MotionEvent.ACTION_CANCEL) {
@@ -1600,15 +2101,15 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
                 }
             }
             if (closest >= 0) return closest;
-            if (overlayControls) {
+            if (overlayControls || consoleLayout) {
                 float centerX = buttons[10].centerX();
                 float centerY = buttons[0].centerY();
                 if (Math.abs(x - centerX) + Math.abs(y - centerY) < faceUnit * 1.23f) return OVERLAY_GAP;
             }
-            if (useJoystick) return Math.hypot(x - directionPad.centerX(), y - directionPad.centerY()) <= unit * 1.6f
+            if (useJoystick) return Math.hypot(x - directionPad.centerX(), y - directionPad.centerY()) <= padUnit * 1.6f
                     ? DIRECTION_PAD : -1;
-            boolean onCross = directionPad.contains(x, y) && (Math.abs(x - directionPad.centerX()) <= unit * 0.65f
-                    || Math.abs(y - directionPad.centerY()) <= unit * 0.65f);
+            boolean onCross = directionPad.contains(x, y) && (Math.abs(x - directionPad.centerX()) <= padUnit * 0.65f
+                    || Math.abs(y - directionPad.centerY()) <= padUnit * 0.65f);
             return onCross ? DIRECTION_PAD : -1;
         }
 
@@ -1619,7 +2120,7 @@ public final class DraSticEmbeddedActivity extends Activity implements InputMana
         private void moveStick(float x, float y) {
             float dx = x - directionPad.centerX();
             float dy = y - directionPad.centerY();
-            float scale = unit * 0.73f / Math.max(unit * 0.73f, (float) Math.hypot(dx, dy));
+            float scale = padUnit * 0.73f / Math.max(padUnit * 0.73f, (float) Math.hypot(dx, dy));
             stickX = dx * scale;
             stickY = dy * scale;
         }

@@ -16,8 +16,10 @@ from typing import Any
 SETTINGS_FILENAME = "launcher_settings.json"
 
 SPEED_OPTIONS: tuple[tuple[str, float, str], ...] = (
+    ("1.5x", 90.0, "1.5x (90 FPS)"),
     ("2x", 120.0, "2x (120 FPS)"),
     ("3x", 180.0, "3x (180 FPS)"),
+    ("4x", 240.0, "4x (240 FPS)"),
     ("max", 1000.0, "Max"),
 )
 SPEED_TO_FPS: dict[str, float] = {key: fps for key, fps, _ in SPEED_OPTIONS}
