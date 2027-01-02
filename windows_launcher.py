@@ -39,6 +39,7 @@ ROM_DIR = os.path.join(APP_DIR, "rom")
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 EMU_DIR = os.path.join(APP_DIR, "emulator")
 OLD_SAVE_DIR = os.path.join(APP_DIR, "saves")
+ORIGINAL_ROM = os.path.join(APP_DIR, "original", "black2.bin")      # the clean Black 2 every later release is built from
 VERSION_FILE = os.path.join(APP_DIR, "version.json")
 
 GITHUB_REPO = "ldngduong/pokemon-legend-black2"
@@ -145,6 +146,13 @@ class BPS:
         assert (zlib.crc32(src) & 0xFFFFFFFF) == s_crc, "Source CRC mismatch"
         assert (zlib.crc32(target) & 0xFFFFFFFF) == t_crc, "Target CRC mismatch"
         return bytes(target)
+
+def release_rom(assets):
+    """What a release builds its ROM from: the patch for the original Black 2 when it has one, else its .nds"""
+    names = {a.get("name") for a in assets}
+    if {rom_delta.GOC_PATCH, rom_delta.GOC_MANIFEST} <= names:
+        return {"name": "", "original": True}
+    return next((a for a in assets if a.get("name", "").lower().endswith(".nds")), None)
 
 def rom_sort_key(name):
     match = re.search(r"Beta[. ](\d+\.\d+\.\d+)", name, re.I)
@@ -705,6 +713,9 @@ class LauncherGUI:
         self.canvas.itemconfig(self.status_item, text=txt, fill=col)
 
     def on_click_play(self):
+        if getattr(self, "must_patch", None) and not self.is_overlay_open and not self.is_game_running():
+            self.start_unified_download(*self.must_patch)
+            return
         if self.is_overlay_open:
             return
         self.launch_game()
@@ -1412,11 +1423,7 @@ class LauncherGUI:
             tag_name = remote_data.get("tag_name", "")
             remote_v = f"Beta {tag_name.lstrip('v')}" if tag_name.startswith("v") else tag_name
 
-            nds_asset = None
-            for a in remote_data.get("assets", []):
-                if a.get("name", "").lower().endswith(".nds"):
-                    nds_asset = a
-                    break
+            nds_asset = release_rom(remote_data.get("assets", []))
 
             if not nds_asset:
                 raise Exception(tr("Không tìm thấy file ROM (.nds) trong bản phát hành trên máy chủ."))
@@ -1437,6 +1444,16 @@ class LauncherGUI:
                 tr("Trò chơi đang mở!\n\nVui lòng lưu game và đóng cửa sổ giả lập trước khi tiếp tục.")
             )
             return
+
+        picked = None
+        if nds_asset.get("original"):
+            store = Path(ORIGINAL_ROM)
+            if not store.is_file() or store.stat().st_size != rom_delta.GOC_SIZE:
+                messagebox.showinfo(tr("Cần ROM Black 2 gốc"), tr("Từ bản {}, game được dựng từ ROM Pokémon Black 2 gốc (USA, Europe).\n\nChọn file .nds gốc một lần, những lần sau launcher tự dùng lại. Save của bạn được giữ nguyên.", remote_version))
+                picked = filedialog.askopenfilename(parent=self.root, title=tr("Chọn ROM Pokémon Black 2 gốc"), filetypes=[("Nintendo DS", "*.nds *.zip")])
+                if not picked:
+                    self.refresh_all_status()
+                    return
 
         self.close_overlay()
         self.is_overlay_open = True
@@ -1539,8 +1556,15 @@ class LauncherGUI:
 
                 current, version = self.get_current_rom_info()
                 source = Path(current) if current else None
-                rom_delta.prepare(assets, nds_asset, source, version, remote_version,
-                                  Path(temp_path), fetch, lambda: self.dl_cancelled, status)
+                if nds_asset.get("original"):
+                    store = Path(ORIGINAL_ROM)
+                    if picked:
+                        status(tr("Đang kiểm tra ROM gốc…"))
+                        rom_delta.keep_original(Path(picked), store, lambda: self.dl_cancelled)
+                    rom_delta.prepare_original(assets, store, remote_version, Path(temp_path), fetch, lambda: self.dl_cancelled, status)
+                else:
+                    rom_delta.prepare(assets, nds_asset, source, version, remote_version,
+                                      Path(temp_path), fetch, lambda: self.dl_cancelled, status)
                 if self.dl_cancelled:
                     Path(temp_path).unlink(missing_ok=True)
                     return
@@ -1548,11 +1572,14 @@ class LauncherGUI:
                 if self.dl_cancelled:
                     Path(temp_path).unlink(missing_ok=True)
                     return
-                existing = self.find_newest_save()
+                # The save of the ROM being played comes first: another ROM's file may only look newer.
+                paired = source.with_suffix(".sav") if source else None
+                existing = paired if paired and paired.is_file() else self.find_newest_save()
                 if existing:
                     rom_delta.migrate(Path(existing), Path(target_rom_path).with_suffix(".sav"), Path(BACKUP_DIR))
 
                 os.replace(temp_path, target_rom_path)
+                self.must_patch = None
                 updated = dict(self.ver_data, version=remote_version, rom_file=target_rom_name,
                                last_updated=time.strftime("%Y-%m-%d %H:%M:%S"))
                 set_current_version(updated)
@@ -1581,7 +1608,11 @@ class LauncherGUI:
                     if os.path.exists(temp_path):
                         try: os.remove(temp_path)
                         except Exception: pass
-                    messagebox.showerror(tr("Lỗi tải ROM"), tr("Không thể tải file ROM từ máy chủ:\n{}", err))
+                    if isinstance(err, ValueError) and nds_asset.get("original"):
+                        messagebox.showerror(tr("Lỗi tải ROM"), str(err))
+                    else:
+                        self.must_patch = None      # no network or no space: the game on this machine can still be played
+                        messagebox.showerror(tr("Lỗi tải ROM"), tr("Không thể tải file ROM từ máy chủ:\n{}", err))
                     self.refresh_all_status()
 
                 self.root.after(0, on_err)
@@ -1624,11 +1655,7 @@ class LauncherGUI:
         remote_v = f"Beta {tag_name.lstrip('v')}" if tag_name.startswith("v") else tag_name
         current_rom_path, current_v = self.get_current_rom_info()
 
-        nds_asset = None
-        for a in remote_data.get("assets", []):
-            if a.get("name", "").lower().endswith(".nds"):
-                nds_asset = a
-                break
+        nds_asset = release_rom(remote_data.get("assets", []))
 
         if not nds_asset:
             messagebox.showerror(tr("Lỗi bản phát hành"), tr("Không tìm thấy file ROM (.nds) trong bản phát hành {} trên máy chủ.", remote_v))
@@ -1673,18 +1700,20 @@ class LauncherGUI:
                 tag_name = remote_data.get("tag_name", "")
                 remote_v = f"Beta {tag_name.lstrip('v')}" if tag_name.startswith("v") else tag_name
 
-                nds_asset = None
-                for a in remote_data.get("assets", []):
-                    if a.get("name", "").lower().endswith(".nds"):
-                        nds_asset = a
-                        break
+                nds_asset = release_rom(remote_data.get("assets", []))
 
                 if not nds_asset:
                     return
 
+                if nds_asset.get("original") and remote_v and remote_v != current_v:
+                    self.must_patch = (nds_asset, remote_v, remote_data["assets"])
                 # Nếu có bản mới khác với bản đang chơi
-                if remote_v and current_v and remote_v != current_v:
+                if remote_v and (current_v or nds_asset.get("original")) and remote_v != current_v:
                     def notify_user():
+                        if nds_asset.get("original"):
+                            if not self.is_overlay_open and not getattr(self, "launcher_update_active", False) and not self.is_game_running():
+                                self.start_unified_download(*self.must_patch)
+                            return
                         if self.is_overlay_open or getattr(self, "launcher_update_active", False) or self.is_game_running():
                             return
 

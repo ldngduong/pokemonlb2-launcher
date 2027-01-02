@@ -21,7 +21,10 @@ class LegendApplication : MelonDSApplication(), Application.ActivityLifecycleCal
         registerActivityLifecycleCallbacks(this)
     }
 
+    private fun isGame(activity: Activity) = activity is DraSticEmbeddedActivity || activity is EmulatorActivity
+
     override fun onActivityCreated(activity: Activity, state: Bundle?) {
+        if (isGame(activity)) DraSticSession.gameCreated(activity)
         if (activity !is EmulatorActivity ||
             !activity.intent.getBooleanExtra(DraSticSession.MELON_CORE, false)) return
         val account = activity.intent.getStringExtra(DraSticSession.CLOUD_ACCOUNT) ?: return
@@ -31,7 +34,10 @@ class LegendApplication : MelonDSApplication(), Application.ActivityLifecycleCal
             DraSticSession.workingSave(this, true)).also { it.start() }
     }
 
-    override fun onActivityDestroyed(activity: Activity) { batteryWatchers.remove(activity)?.stop() }
+    override fun onActivityDestroyed(activity: Activity) {
+        batteryWatchers.remove(activity)?.stop()
+        if (isGame(activity)) DraSticSession.gameDestroyed(activity)
+    }
     override fun onActivityStarted(activity: Activity) = Unit
     override fun onActivityResumed(activity: Activity) = Unit
     override fun onActivityPaused(activity: Activity) = Unit

@@ -117,8 +117,8 @@ android {
         applicationId = "com.legendblack2.app"
         minSdk = AppConfig.minSdkVersion
         targetSdk = AppConfig.targetSdkVersion
-        versionCode = 56
-        versionName = "1.0.15"
+        versionCode = 57
+        versionName = "1.0.16"
         ndk { abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a")) }
     }
     signingConfigs {

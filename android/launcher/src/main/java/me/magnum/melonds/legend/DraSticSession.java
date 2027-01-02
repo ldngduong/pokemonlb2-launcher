@@ -23,10 +23,48 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 final class DraSticSession {
     // One native engine per process. Never block the activity thread on GL shutdown.
     private static volatile Thread engine;
+
+    // The game screens that exist now, and a game that was started but has no screen yet.
+    // While there is one, its save belongs to it: copying it back would end the session too early.
+    private static final Set<Object> openGames = Collections.newSetFromMap(new IdentityHashMap<>());
+    private static boolean opening;
+
+    static synchronized void gameOpening() { opening = true; }
+
+    static synchronized void gameCreated(Object screen) { opening = false; openGames.add(screen); }
+
+    static synchronized void gameDestroyed(Object screen) {
+        openGames.remove(screen);
+        DraSticSession.class.notifyAll();
+    }
+
+    /** The game gave its result back, so it is finishing. Android may destroy its screen much later. */
+    static synchronized void gameReturned() {
+        opening = false;
+        openGames.clear();
+        DraSticSession.class.notifyAll();
+    }
+
+    private static synchronized void awaitGameClosed() throws IOException {
+        long end = System.nanoTime() + 8_000_000_000L;
+        try {
+            while (opening || !openGames.isEmpty()) {
+                long left = (end - System.nanoTime()) / 1_000_000L;
+                if (left <= 0) throw new IOException(tr("Game vẫn đang đóng. Vui lòng thử lại sau."));
+                DraSticSession.class.wait(left);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException(tr("Chờ lưu game bị gián đoạn."), interrupted);
+        }
+    }
 
     static synchronized void startEngine(Thread worker) throws IOException {
         if (engine != null && engine.isAlive()) throw new IOException(tr("Phiên chơi trước vẫn đang đóng."));
@@ -137,6 +175,7 @@ final class DraSticSession {
 
     private Intent prepareSave(File source, File activeRom, File romDir, File backupDir, String revision,
                                String speed, boolean autoFastForward, boolean melon, boolean online) throws IOException {
+        awaitGameClosed();
         awaitEngine();
         File canonical = new File(romDir, source.getName().substring(0, source.getName().length() - 4) + ".sav");
         byte[] old = canonical.exists() ? DraSticGameFiles.readSave(new FileInputStream(canonical)) : null;
@@ -145,6 +184,7 @@ final class DraSticSession {
         if (!workingDirectory.isDirectory() && !workingDirectory.mkdirs()) {
             throw new IOException(tr("Không tạo được thư mục save của lõi."));
         }
+        keepUnsyncedSave(working, old, backupDir, melon);
         if (old == null) {
             if (working.exists() && !working.delete()) throw new IOException(tr("Không dọn được save tạm của lõi."));
         } else {
@@ -181,6 +221,18 @@ final class DraSticSession {
                 .putExtra(ONLINE, online);
     }
 
+    // The save of the core is about to be replaced. Progress that never came back to the main save stays in the backups.
+    private static void keepUnsyncedSave(File working, byte[] old, File backupDir, boolean melon) throws IOException {
+        if (working.length() == 0) return;
+        byte[] last;
+        try {
+            last = DraSticGameFiles.readWorkingSave(new FileInputStream(working));
+        } catch (IOException unusable) {
+            return;
+        }
+        if (!Arrays.equals(last, old)) backup(backupDir, last, melon ? "melonds-unsynced" : "drastic-unsynced");
+    }
+
     private void installSocketScript(String asset, File data, File scripts) throws IOException {
         installSocketScript(asset, data, scripts, "");
     }
@@ -198,6 +250,7 @@ final class DraSticSession {
     }
 
     void syncSave(File romDir, File backupDir) throws IOException {
+        awaitGameClosed();
         awaitEngine();
         String name = preferences.getString("pending_save", null);
         if (name == null) return;

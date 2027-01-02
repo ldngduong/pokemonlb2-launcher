@@ -11,6 +11,12 @@ from launcher_language import tr
 PATCH = "PokemonLegendBlack2.xdelta"
 MANIFEST = "rom-update.json"
 LIMIT = 32 << 20
+# Releases after 4.0.3 hold one patch made from the clean Black 2 (USA, Europe), not a ROM.
+GOC_PATCH = "PokemonLegendBlack2-original.xdelta"
+GOC_MANIFEST = "rom-original.json"
+GOC_LIMIT = 192 << 20
+GOC_SIZE = 294568184      # without the 0xff bytes at its end, so full and trimmed dumps give the same file
+GOC_SHA = "50ab111a328b8531b8e50201c0daa68bb895ad79e8f0f6a79278e4d9ebb2318b"
 
 
 def check(ok):
@@ -56,8 +62,8 @@ class Cursor:
         return self.pos == len(self.data)
 
 
-def decode(source, patch, dest, size, cancelled=lambda: False):
-    check(0 < patch.stat().st_size <= LIMIT)
+def decode(source, patch, dest, size, cancelled=lambda: False, limit=LIMIT):
+    check(0 < patch.stat().st_size <= limit)
     p = Cursor(patch.read_bytes())
     check(p.take(5) == bytes.fromhex("d6c3c40000"))
     total = 0
@@ -185,6 +191,91 @@ def prepare(assets, nds, source, version, target, dest, fetch, cancelled, status
         check(dest.stat().st_size == size and (not digest or verified(nds, dest)))
         return "full"
     except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+
+def wrong_original():
+    return tr("File này không phải ROM Pokémon Black 2 gốc (USA, Europe). Hãy chọn file .nds gốc, chưa patch.")
+
+
+def keep_original(picked, store, cancelled=lambda: False):
+    """Checks the Black 2 file (.nds or .zip) a player picked and keeps it, without its 0xff tail, as store."""
+    import zipfile
+    store.parent.mkdir(parents=True, exist_ok=True)
+    part = store.with_suffix(".part")
+    bad = wrong_original()
+    h, size, tail = hashlib.sha256(), 0, 0
+    archive = None
+    try:
+        if zipfile.is_zipfile(picked):
+            archive = zipfile.ZipFile(picked)
+            names = [n for n in archive.namelist() if n.lower().endswith(".nds")]
+            if not names:
+                raise ValueError(bad)
+            stream = archive.open(names[0])
+        else:
+            stream = open(picked, "rb")
+        with stream, part.open("wb") as out:
+            first = True
+            while chunk := stream.read(1 << 20):
+                if cancelled():
+                    raise InterruptedError()
+                if first and chunk[:16] != b"POKEMON B2\0\0IREO":
+                    raise ValueError(bad)
+                first = False
+                body = chunk.rstrip(b"\xff")
+                if body:
+                    for block in (b"\xff"*tail, body):
+                        out.write(block)
+                        h.update(block)
+                    size += tail + len(body)
+                    tail = 0
+                    if size > GOC_SIZE:
+                        raise ValueError(bad)
+                tail += len(chunk) - len(body)
+            out.flush()
+            os.fsync(out.fileno())
+        if size != GOC_SIZE or h.hexdigest() != GOC_SHA:
+            raise ValueError(bad)
+        os.replace(part, store)
+    finally:
+        if archive:
+            archive.close()
+        part.unlink(missing_ok=True)
+
+
+def prepare_original(assets, original, target, dest, fetch, cancelled, status):
+    """Builds the release from the kept Black 2. dest exists only when its hash is right."""
+    by_name = {a["name"]: a for a in assets}
+    m, d = by_name[GOC_MANIFEST], by_name[GOC_PATCH]
+
+    def verified(asset, path):
+        return path.stat().st_size == asset["size"] and asset.get("digest") == "sha256:" + sha(path, cancelled)
+
+    try:
+        check(0 < m["size"] <= 4096 and 0 < d["size"] <= GOC_LIMIT)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
+            meta, patch = Path(folder)/GOC_MANIFEST, Path(folder)/GOC_PATCH
+            fetch(m, meta)
+            check(verified(m, meta))
+            j = json.loads(meta.read_bytes())
+            check(j["format"] == "lb2-original-1" and j["to"] == target and 0 < j["targetSize"] <= 1 << 30)
+            check(j["sourceSize"] == GOC_SIZE and j["sourceSha256"] == GOC_SHA)
+            check(j["patchSize"] == d["size"] and "sha256:"+j["patchSha256"] == d["digest"])
+            import shutil
+            if shutil.disk_usage(dest.parent).free < d["size"] + j["targetSize"] + (16 << 20):
+                raise OSError(28, tr("Không đủ dung lượng trống. Cần khoảng {} MB.", (d["size"] + j["targetSize"] >> 20) + 16))
+            status(tr("Đang kiểm tra ROM gốc…"))
+            if original.stat().st_size != GOC_SIZE or sha(original, cancelled) != GOC_SHA:
+                original.unlink()       # damaged: ask for it again
+                raise ValueError(wrong_original())
+            fetch(d, patch)
+            check(verified(d, patch))
+            status(tr("Đang áp dụng bản vá và kiểm tra ROM…"))
+            decode(original, patch, dest, j["targetSize"], cancelled, GOC_LIMIT)
+            check(sha(dest, cancelled) == j["targetSha256"])
+    except BaseException:
         dest.unlink(missing_ok=True)
         raise
 

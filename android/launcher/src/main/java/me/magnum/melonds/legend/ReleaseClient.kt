@@ -13,7 +13,9 @@ data class RemoteReleaseInfo(
     val downloadUrl: String,
     val fileSize: Long,
     val changelog: String,
-    val assets: Map<String, JSONObject> = emptyMap()
+    val assets: Map<String, JSONObject> = emptyMap(),
+    /** The release is a patch for the original Black 2, see [OriginalRom]. */
+    val original: Boolean = false
 )
 
 /**
@@ -69,7 +71,8 @@ object ReleaseClient {
                 }
             }
 
-            if (ndsUrl.isEmpty()) {
+            val original = files.keys.containsAll(listOf(OriginalRom.PATCH, OriginalRom.META))
+            if (ndsUrl.isEmpty() && !original) {
                 throw IllegalStateException(
                     tr("Không tìm thấy file ROM (.nds) trong bản phát hành {} trên máy chủ.", remoteVersion)
                 )
@@ -84,7 +87,8 @@ object ReleaseClient {
                 downloadUrl = ndsUrl,
                 fileSize = ndsSize,
                 changelog = changelog,
-                assets = files
+                assets = files,
+                original = original
             )
         } finally {
             conn.disconnect()

@@ -21,10 +21,35 @@ internal object RomDelta {
         error("Invalid VCDIFF integer")
     }
 
+    /** Many copies are a few bytes long: read the source in kept 64 KB pages instead of one call to storage each. */
+    private class Pages(file: File) : Closeable {
+        private val raf = RandomAccessFile(file, "r")
+        private val total = raf.length()
+        private val kept = object : LinkedHashMap<Long, ByteArray>(256, .75f, true) {
+            override fun removeEldestEntry(eldest: Map.Entry<Long, ByteArray>) = size > 192
+        }
+        fun length() = total
+        fun read(at: Long, out: ByteArray, off: Int, count: Int) {
+            require(at >= 0 && at + count <= total)
+            var done = 0
+            while (done < count) {
+                val page = (at + done) shr 16
+                val start = ((at + done) and 65535).toInt()
+                val data = kept.getOrPut(page) {
+                    ByteArray(minOf(65536L, total - (page shl 16)).toInt()).also { raf.seek(page shl 16); raf.readFully(it) }
+                }
+                val span = minOf(count - done, data.size - start)
+                System.arraycopy(data, start, out, off + done, span)
+                done += span
+            }
+        }
+        override fun close() = raf.close()
+    }
+
     // Default VCDIFF table, xdelta3 Adler32, no secondary compression.
     // Keep only the active target window and its encoded sections in memory.
-    private fun decode(base: File, patch: File, dest: File, size: Long, cancel: AtomicBoolean) {
-        RandomAccessFile(base, "r").use { src ->
+    internal fun decode(base: File, patch: File, dest: File, size: Long, cancel: AtomicBoolean) {
+        Pages(base).use { src ->
             DataInputStream(patch.inputStream().buffered(65536)).use { p ->
                 dest.outputStream().use { out ->
                     require(p.readInt() == 0xd6c3c400.toInt() && p.readUnsignedByte() == 0)
@@ -78,8 +103,7 @@ internal object RomDelta {
                             same[a%768] = a
                             if (a < length) {
                                 require(count <= length-a)
-                                src.seek(offset.toLong()+a)
-                                src.readFully(buf, used, count)
+                                src.read(offset.toLong()+a, buf, used, count)
                                 used += count
                             } else {
                                 val from = a-length

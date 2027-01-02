@@ -115,6 +115,17 @@ class LegendLauncherActivity : AppCompatActivity() {
             if (uri != null) importRomFromUri(uri)
         }
 
+    // Releases after 4.0.3 are built from the player's own Black 2, kept once in private storage.
+    private val originalRom by lazy { File(filesDir, "original/black2.bin") }
+    private var originalFor: RemoteReleaseInfo? = null
+    private var mustPatch: RemoteReleaseInfo? = null
+    private val pickOriginalLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val remote = originalFor
+            originalFor = null
+            if (uri != null && remote != null) startUnifiedDownload(remote, uri)
+        }
+
     private val pickSaveLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) importSaveFromUri(uri)
@@ -137,6 +148,8 @@ class LegendLauncherActivity : AppCompatActivity() {
     }
     private val drasticBusy = AtomicBoolean(false)
     private val launchDrastic = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        DraSticSession.gameReturned()
+        drasticBusy.set(false)
         if (drastic.hasPendingSave()) {
             runDrasticWork({ drastic.syncSave(romDir, backupDir) }, { backupActiveSaveSilent() })
         }
@@ -683,6 +696,7 @@ class LegendLauncherActivity : AppCompatActivity() {
 
     private fun onClickPlay() {
         if (isOverlayOpen || drasticBusy.get()) return
+        mustPatch?.let { startUnifiedDownload(it); return }
         afterDrasticSave { playGame() }
     }
 
@@ -698,7 +712,16 @@ class LegendLauncherActivity : AppCompatActivity() {
         val autoFastForward = SpeedSettings.isAutoFastForwardEnabled(this)
         val melon = useMelonCore()
         runDrasticWork({ drastic.prepare(romFile, romDir, backupDir, speed, autoFastForward, melon) }) { open ->
-            launchDrastic.launch(open)
+            // Stays busy until the game returns: a second tap during the transition must not end the session.
+            drasticBusy.set(true)
+            DraSticSession.gameOpening()
+            try {
+                launchDrastic.launch(open)
+            } catch (error: RuntimeException) {
+                DraSticSession.gameReturned()
+                drasticBusy.set(false)
+                throw error
+            }
         }
     }
 
@@ -865,7 +888,12 @@ class LegendLauncherActivity : AppCompatActivity() {
         thread {
             try {
                 val remote = ReleaseClient.fetchLatestRelease(timeoutMs = 7000)
-                if (remote.version.isNotEmpty() && localVer.isNotEmpty() && remote.version != localVer) {
+                if (remote.original && remote.version.isNotEmpty() && remote.version != localVer) {
+                    mustPatch = remote
+                    mainHandler.post {
+                        if (!isFinishing && !isDestroyed && !isOverlayOpen) startUnifiedDownload(remote)
+                    }
+                } else if (remote.version.isNotEmpty() && localVer.isNotEmpty() && remote.version != localVer) {
                     mainHandler.post {
                         if (isFinishing || isDestroyed || isOverlayOpen) return@post
                         showDarkDialog(
@@ -958,12 +986,24 @@ class LegendLauncherActivity : AppCompatActivity() {
         }
     }
 
-    private fun startUnifiedDownload(remote: RemoteReleaseInfo) {
+    private fun startUnifiedDownload(remote: RemoteReleaseInfo, picked: Uri? = null) {
         if (drastic.hasPendingSave()) {
-            afterDrasticSave { startUnifiedDownload(remote) }
+            afterDrasticSave { startUnifiedDownload(remote, picked) }
             return
         }
         if (isDownloadActive) return
+        if (remote.original && picked == null && !OriginalRom.ready(originalRom)) {
+            showDarkDialog(
+                title = tr("Cần ROM Black 2 gốc"),
+                body = tr("Từ bản {}, game được dựng từ ROM Pokémon Black 2 gốc (USA, Europe).\n\nChọn file .nds gốc một lần, những lần sau launcher tự dùng lại. Save của bạn được giữ nguyên.", remote.version),
+                primaryText = tr("CHỌN ROM GỐC"),
+                secondaryText = tr("ĐÓNG"),
+            ) {
+                originalFor = remote
+                pickOriginalLauncher.launch(arrayOf("*/*"))
+            }
+            return
+        }
         dlCancelled.set(false)
         isDownloadActive = true
         lastDlTitle = tr("ĐANG TẢI ROM {}...", remote.version)
@@ -989,10 +1029,16 @@ class LegendLauncherActivity : AppCompatActivity() {
                 if (tempPartFile.exists()) tempPartFile.delete()
 
                 val (source, version) = getCurrentRomInfo()
-                RomDelta.prepare(remote, source, version, tempPartFile, dlCancelled, { message ->
+                val status = { message: String ->
                     lastDlStats = message
                     mainHandler.post { tvDlStats.text = message }
-                }) { url, part, bytes ->
+                    Unit
+                }
+                if (picked != null) {
+                    status(tr("Đang kiểm tra ROM gốc…"))
+                    (contentResolver.openInputStream(picked) ?: throw OriginalRom.WrongRom()).use { OriginalRom.keep(it, originalRom, dlCancelled) }
+                }
+                val fetch = { url: String, part: File, bytes: Long ->
                     ReleaseClient.downloadFile(url, part, bytes, dlCancelled) { downloaded, total, pct, speedMbps ->
                         lastDlProgress = pct
                         lastDlStats = String.format(
@@ -1013,7 +1059,12 @@ class LegendLauncherActivity : AppCompatActivity() {
                 }
 
                 check(!dlCancelled.get())
-                val existing = findNewestSave()
+                if (remote.original) OriginalRom.prepare(remote, originalRom, tempPartFile, dlCancelled, status, fetch)
+                else RomDelta.prepare(remote, source, version, tempPartFile, dlCancelled, status, fetch)
+
+                check(!dlCancelled.get())
+                // The save of the ROM being played comes first: another ROM's file may only look newer.
+                val existing = source?.let { File(it.parentFile, it.nameWithoutExtension + ".sav") }?.takeIf { it.isFile } ?: findNewestSave()
                 val newSave = File(romDir, targetRomName.removeSuffix(".nds") + ".sav")
                 if (existing != null && existing != newSave) {
                     for (save in listOf(existing, newSave).filter { it.isFile }) {
@@ -1035,6 +1086,7 @@ class LegendLauncherActivity : AppCompatActivity() {
                 saveLocalVersion(remote.version, targetRomName)
                 currentVersion = remote.version
                 currentRomFileName = targetRomName
+                mustPatch = null
                 if (source != null && source != targetRomFile && source.parentFile == romDir &&
                     source.name == "Pokemon Legend Black 2 ($version).nds") source.delete()
                 isDownloadActive = false
@@ -1056,13 +1108,15 @@ class LegendLauncherActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 if (tempPartFile.exists()) tempPartFile.delete()
                 isDownloadActive = false
+                // No network or no space: the game on this machine can still be played.
+                if (e !is OriginalRom.WrongRom && !dlCancelled.get()) mustPatch = null
                 mainHandler.post {
                     closeOverlay()
                     refreshAllStatus()
                     if (dlCancelled.get()) return@post
                     showDarkDialog(
                         title = tr("LỖI TẢI ROM"),
-                        body = tr("Không thể tải file ROM từ máy chủ:\n{}", e.localizedMessage),
+                        body = if (e is OriginalRom.WrongRom) e.localizedMessage.orEmpty() else tr("Không thể tải file ROM từ máy chủ:\n{}", e.localizedMessage),
                         primaryText = tr("ĐÓNG"),
                         secondaryText = null,
                     )
